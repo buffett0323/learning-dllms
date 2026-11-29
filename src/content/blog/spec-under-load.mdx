@@ -6,7 +6,7 @@ pubDate: '2026-11-21'
 draft: true
 ---
 
-{/* Draft. Planned: DSpark's confidence-scheduled verification; WhiFlash routing between EAGLE-3 and DFlash; vLLM and SGLang support (SGLang Spec V2). */}
+{/* Draft. Planned: WhiFlash routing between EAGLE-3 and DFlash; vLLM and SGLang support (SGLang Spec V2). */}
 
 At batch 1 a forward pass is memory-bound, so checking 16 extra positions costs almost nothing (P08). With many requests in flight it becomes compute-bound, and every rejected position takes compute another request could have used:
 
@@ -15,6 +15,8 @@ At batch 1 a forward pass is memory-bound, so checking 16 extra positions costs 
 - EAGLE-3 with a 60-node draft tree on LLaMA-3.1-8B: 1.9× with 1 request, **0.6×** with 32, slower than no speculation.
 
 So how much to verify per request is a scheduling decision that depends on load. DFlash notes that a drafter trained with blocks of 16 also works with 8, so the block could shrink when the server is busy, and leaves it there.
+
+DSpark (S04) makes the decision explicit: predict each draft's survival probability, and admit drafts across the whole batch, best first, while expected throughput still rises. In production behind DeepSeek-V4 it checks 4–6 tokens per request at typical load and fewer as concurrency rises.
 
 ## References
 

@@ -1,0 +1,401 @@
+---
+// DSpark's hardware-aware prefix scheduler (Algorithm 1), in a toy. Eight request types, each with 5 drafts and a
+// survival probability a_j = c_1 ... c_j per draft. Each row stands for R/8 identical requests, so admitting a
+// row's draft j adds R/8 tokens to the batch. Toy step time T(B) = max(1, 0.6 + B/120): flat while memory-bound,
+// then linear. Throughput Θ = expected tokens / T(B). Drafts are admitted in order of a, best first; the scheduler
+// stops at the first admission that lowers Θ (the early stop that keeps it lossless).
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+---
+
+<figure class="sch" data-sch>
+	<div class="sch-controls">
+		<button class="btn primary" type="button" data-act="play">Play</button>
+		<button class="btn icon" type="button" data-act="prev" aria-label="Back">‹</button>
+		<button class="btn icon" type="button" data-act="next" aria-label="Forward">›</button>
+		<span class="sch-load" role="group" aria-label="Concurrent requests">
+			<span class="k">requests</span>
+			{[8, 32, 64, 128, 256].map((r) => <button class="btn chip" type="button" data-load={r}>{r}</button>)}
+		</span>
+	</div>
+	<div class="sch-body">
+		<div class="sch-grid" data-grid></div>
+		<div class="sch-side">
+			<svg class="sch-chart" viewBox="0 0 300 180" data-chart aria-hidden="true"></svg>
+			<dl class="sch-stats" data-stats></dl>
+		</div>
+	</div>
+	<p class="sch-note" data-note aria-live="polite"></p>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+	const ROWS: [string, number[]][] = [
+		['code', [0.96, 0.94, 0.93, 0.92, 0.9]],
+		['math', [0.93, 0.9, 0.86, 0.82, 0.8]],
+		['chat', [0.78, 0.62, 0.55, 0.5, 0.45]],
+		['code', [0.92, 0.9, 0.88, 0.85, 0.82]],
+		['chat', [0.62, 0.5, 0.45, 0.4, 0.35]],
+		['math', [0.9, 0.86, 0.8, 0.72, 0.66]],
+		['chat', [0.82, 0.66, 0.52, 0.46, 0.4]],
+		['math', [0.95, 0.92, 0.9, 0.87, 0.84]],
+	];
+	const A = ROWS.map(([, c]) => {
+		let p = 1;
+		return c.map((x) => (p *= x));
+	});
+	const T = (B: number) => Math.max(1, 0.6 + B / 120);
+	type Step = { i: number; j: number; a: number; B: number; tau: number; th: number };
+	type Plan = { R: number; m: number; path: Step[]; stop: number; base: number; all: number };
+
+	function plan(R: number): Plan {
+		const m = R / 8;
+		const cand: { i: number; j: number; a: number }[] = [];
+		A.forEach((r, i) => r.forEach((a, j) => cand.push({ i, j, a })));
+		cand.sort((x, y) => y.a - x.a);
+		let B = R;
+		let tau = R;
+		const base = tau / T(B);
+		let best = base;
+		let stop = cand.length; // index of the first admission that would lower Θ
+		const path: Step[] = [];
+		cand.forEach((c, k) => {
+			B += m;
+			tau += m * c.a;
+			const th = tau / T(B);
+			path.push({ ...c, B, tau, th });
+			if (stop === cand.length) {
+				if (th > best) best = th;
+				else stop = k;
+			}
+		});
+		return { R, m, path, stop, base, all: path[path.length - 1].th };
+	}
+
+	document.querySelectorAll<HTMLElement>('[data-sch]').forEach((fig) => {
+		const grid = fig.querySelector<HTMLElement>('[data-grid]')!;
+		const chart = fig.querySelector<SVGSVGElement>('[data-chart]')!;
+		const stats = fig.querySelector<HTMLElement>('[data-stats]')!;
+		const note = fig.querySelector<HTMLElement>('[data-note]')!;
+		const playBtn = fig.querySelector<HTMLButtonElement>('[data-act="play"]')!;
+		const loadBtns = [...fig.querySelectorAll<HTMLButtonElement>('[data-load]')];
+		let P = plan(32);
+		let k = 0; // drafts looked at so far; the last may be the rejected probe
+		let timer: number | undefined;
+		const maxK = () => Math.min(P.path.length, P.stop + 1);
+
+		function admittedCount() {
+			return Math.min(k, P.stop);
+		}
+		function render() {
+			const n = admittedCount();
+			const probe = k > P.stop ? P.path[P.stop] : undefined;
+			const order = new Map<string, number>();
+			P.path.slice(0, n).forEach((s, idx) => order.set(`${s.i},${s.j}`, idx + 1));
+			const ell = ROWS.map((_, i) => A[i].filter((_, j) => order.has(`${i},${j}`)).length);
+			grid.innerHTML =
+				`<div class="hd"><span></span><span>anchor</span>${[1, 2, 3, 4, 5].map((j) => `<span>draft ${j}</span>`).join('')}<span>checks</span></div>` +
+				ROWS.map(([dom], i) => {
+					const cells = A[i]
+						.map((a, j) => {
+							const key = `${i},${j}`;
+							const on = order.has(key);
+							const pr = probe && probe.i === i && probe.j === j;
+							return `<span class="cell ${on ? 'on' : ''} ${pr ? 'probe' : ''}" style="--a:${Math.round(a * 100)}%">${a.toFixed(2)}</span>`;
+						})
+						.join('');
+					return `<div class="r"><span class="dom ${dom}">${dom}<small> ×${P.m}</small></span><span class="cell anchor">✓</span>${cells}<span class="len">${1 + ell[i]}</span></div>`;
+				}).join('');
+
+			const cur = n ? P.path[n - 1] : { B: P.R, tau: P.R, th: P.base };
+			const budget = cur.B / P.R;
+			stats.innerHTML = `
+				<div><dt>tokens checked</dt><dd>${cur.B}</dd></div>
+				<div><dt>expected output</dt><dd>${cur.tau.toFixed(1)}</dd></div>
+				<div><dt>step time</dt><dd>${T(cur.B).toFixed(2)}</dd></div>
+				<div><dt>throughput</dt><dd><b>${cur.th.toFixed(1)}</b></dd></div>
+				<div><dt>checks per request</dt><dd>${budget.toFixed(2)}</dd></div>
+				<div class="ref"><dt>no drafts</dt><dd>${P.base.toFixed(1)}</dd></div>
+				<div class="ref"><dt>check all 5</dt><dd>${P.all.toFixed(1)}</dd></div>`;
+
+			// Chart: Θ along the admission order.
+			const W = 300, H = 180, L = 34, Rt = 8, Tp = 10, Bt = 26;
+			const xs = (q: number) => L + (q / P.path.length) * (W - L - Rt);
+			const ths = [P.base, ...P.path.map((s) => s.th)];
+			const lo = Math.min(...ths) * 0.9;
+			const hi = Math.max(...ths) * 1.05;
+			const ys = (v: number) => Tp + (1 - (v - lo) / (hi - lo)) * (H - Tp - Bt);
+			const pts = ths.map((v, q) => `${xs(q).toFixed(1)},${ys(v).toFixed(1)}`);
+			const done = pts.slice(0, n + 1).join(' ');
+			const best = P.path[P.stop - 1] ?? { th: P.base };
+			chart.innerHTML = `
+				<line class="ax" x1="${L}" y1="${H - Bt}" x2="${W - Rt}" y2="${H - Bt}"/>
+				<line class="ax" x1="${L}" y1="${Tp}" x2="${L}" y2="${H - Bt}"/>
+				<line class="base" x1="${L}" x2="${W - Rt}" y1="${ys(P.base)}" y2="${ys(P.base)}"/>
+				<text class="lbl" x="${W - Rt}" y="${ys(P.base) - 4}" text-anchor="end">no drafts</text>
+				<polyline class="all" points="${pts.join(' ')}"/>
+				${n ? `<polyline class="done" points="${done}"/>` : ''}
+				<circle class="now" cx="${xs(n)}" cy="${ys(ths[n])}" r="4"/>
+				${probe ? `<circle class="probe" cx="${xs(P.stop + 1)}" cy="${ys(probe.th)}" r="4"/>` : ''}
+				${k >= maxK() ? `<line class="stopl" x1="${xs(P.stop)}" x2="${xs(P.stop)}" y1="${Tp}" y2="${H - Bt}"/>` : ''}
+				<text class="lbl" x="${L - 4}" y="${ys(hi) + 4}" text-anchor="end">${hi.toFixed(0)}</text>
+				<text class="lbl" x="${L - 4}" y="${ys(lo)}" text-anchor="end">${lo.toFixed(0)}</text>
+				<text class="lbl" x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">drafts admitted, best first (of ${P.path.length})</text>
+				<text class="lbl" x="${L + 4}" y="${Tp + 10}">throughput</text>`;
+
+			if (k === 0)
+				note.textContent = `${P.R} requests. Every request sends its anchor, so the batch starts at ${P.R} tokens. Press Play to admit drafts, most likely to pass first.`;
+			else if (probe)
+				note.textContent = `The next draft (survival ${probe.a.toFixed(2)}) would lower throughput from ${best.th.toFixed(2)} to ${probe.th.toFixed(2)}, so the scheduler stops: ${(P.path[P.stop - 1]?.B ?? P.R) / P.R === 1 ? 'no drafts are worth checking at this load' : `${budget.toFixed(2)} checks per request`}. Checking all 5 would give ${P.all.toFixed(1)}${P.all < P.base ? ', worse than not speculating at all' : ''}.`;
+			else if (k >= P.path.length) note.textContent = 'Every draft is worth checking: at this load the step time does not grow with the batch.';
+			else {
+				const s = P.path[n - 1];
+				note.textContent = `Admit ${ROWS[s.i][0]} draft ${s.j + 1} (survival ${s.a.toFixed(2)}) for ${P.m} request${P.m > 1 ? 's' : ''}: +${P.m} tokens checked, +${(P.m * s.a).toFixed(1)} expected output. Throughput ${s.th.toFixed(1)}.`;
+			}
+			loadBtns.forEach((b) => b.classList.toggle('on', +b.dataset.load! === P.R));
+			playBtn.textContent = timer ? 'Pause' : k >= maxK() ? 'Replay' : 'Play';
+		}
+		function stop() {
+			if (timer) clearInterval(timer);
+			timer = undefined;
+		}
+		playBtn.addEventListener('click', () => {
+			if (timer) {
+				stop();
+				return render();
+			}
+			if (k >= maxK()) k = 0;
+			timer = window.setInterval(() => {
+				k = Math.min(maxK(), k + 1);
+				if (k >= maxK()) stop();
+				render();
+			}, 260);
+			render();
+		});
+		fig.querySelector('[data-act="prev"]')!.addEventListener('click', () => {
+			stop();
+			k = Math.max(0, k - 1);
+			render();
+		});
+		fig.querySelector('[data-act="next"]')!.addEventListener('click', () => {
+			stop();
+			k = Math.min(maxK(), k + 1);
+			render();
+		});
+		loadBtns.forEach((b) =>
+			b.addEventListener('click', () => {
+				stop();
+				P = plan(+b.dataset.load!);
+				k = maxK(); // show the result at once; Play replays it
+				render();
+			}),
+		);
+		fig.classList.add('ready');
+		render();
+	});
+</script>
+
+<style>
+	.sch {
+		--c-on: #2f6fb3;
+		--c-bad: #c2410c;
+		--c-shade: #b7791f;
+		margin: 2rem 0;
+		padding: 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .sch {
+		--c-on: #4f8fd6;
+		--c-bad: #e06a2c;
+		--c-shade: #e0b04f;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .sch {
+			--c-on: #4f8fd6;
+			--c-bad: #e06a2c;
+			--c-shade: #e0b04f;
+		}
+	}
+	.sch:not(.ready) {
+		display: none;
+	}
+	.sch-controls {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.6rem;
+		padding-bottom: 0.9rem;
+		border-bottom: 1px dashed var(--line);
+	}
+	.sch-load {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3rem;
+	}
+	.sch-load .k {
+		font: 0.7rem var(--mono);
+		color: var(--muted);
+		margin-right: 0.2rem;
+	}
+	.sch-load .chip {
+		padding: 0.2rem 0.55rem;
+		font: 0.72rem var(--mono);
+	}
+	.sch-load .chip.on {
+		background: var(--fg);
+		color: var(--surface);
+		border-color: var(--fg);
+	}
+	.sch-body {
+		display: grid;
+		grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+		gap: 1.2rem;
+		margin-top: 0.9rem;
+	}
+	.sch-grid {
+		display: grid;
+		gap: 3px;
+		font: 0.7rem var(--mono);
+	}
+	.sch-grid :global(.hd),
+	.sch-grid :global(.r) {
+		display: grid;
+		grid-template-columns: 4.2rem 2.4rem repeat(5, minmax(0, 1fr)) 2.6rem;
+		gap: 3px;
+		align-items: stretch;
+	}
+	.sch-grid :global(.hd span) {
+		font-size: 0.6rem;
+		color: var(--muted);
+		text-align: center;
+	}
+	.sch-grid :global(.dom) {
+		align-self: center;
+		font-weight: 600;
+	}
+	.sch-grid :global(.dom small) {
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.sch-grid :global(.dom.chat) {
+		color: var(--c-bad);
+	}
+	.sch-grid :global(.cell) {
+		position: relative;
+		display: grid;
+		place-items: center;
+		min-height: 1.75rem;
+		border-radius: 4px;
+		border: 1px solid var(--line);
+		background: color-mix(in srgb, var(--c-shade) calc(var(--a, 0%) * 0.45), var(--surface));
+		color: var(--muted);
+	}
+	.sch-grid :global(.cell.anchor) {
+		background: var(--code-bg);
+		color: var(--muted);
+	}
+	.sch-grid :global(.cell.on) {
+		border: 2px solid var(--c-on);
+		color: var(--fg);
+		font-weight: 600;
+	}
+	.sch-grid :global(.cell.probe) {
+		border: 2px dashed var(--c-bad);
+		color: var(--c-bad);
+	}
+	.sch-grid :global(.len) {
+		display: grid;
+		place-items: center;
+		font-weight: 600;
+	}
+	.sch-chart {
+		width: 100%;
+		height: auto;
+		overflow: visible;
+	}
+	.sch-chart :global(.ax) {
+		stroke: var(--line);
+	}
+	.sch-chart :global(.base) {
+		stroke: var(--muted);
+		stroke-dasharray: 3 3;
+	}
+	.sch-chart :global(.all) {
+		fill: none;
+		stroke: var(--line);
+		stroke-width: 1.5;
+	}
+	.sch-chart :global(.done) {
+		fill: none;
+		stroke: var(--c-on);
+		stroke-width: 2.5;
+	}
+	.sch-chart :global(.now) {
+		fill: var(--c-on);
+	}
+	.sch-chart :global(.probe) {
+		fill: var(--c-bad);
+	}
+	.sch-chart :global(.stopl) {
+		stroke: var(--c-bad);
+		stroke-dasharray: 2 3;
+	}
+	.sch-chart :global(.lbl) {
+		font: 9px var(--mono);
+		fill: var(--muted);
+	}
+	.sch-stats {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.2rem 0.8rem;
+		margin: 0.6rem 0 0;
+		font: 0.7rem var(--mono);
+	}
+	.sch-stats :global(div) {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.4rem;
+	}
+	.sch-stats :global(dt) {
+		color: var(--muted);
+	}
+	.sch-stats :global(dd) {
+		margin: 0;
+	}
+	.sch-stats :global(.ref dd) {
+		color: var(--muted);
+	}
+	.sch-note {
+		margin: 0.8rem 0 0;
+		min-height: 3em;
+		font-size: 0.92rem;
+		line-height: 1.5;
+		color: var(--muted);
+	}
+	figcaption {
+		margin-top: 0.8rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 760px) {
+		.sch {
+			padding: 1rem;
+		}
+		.sch-body {
+			grid-template-columns: 1fr;
+		}
+		.sch-grid :global(.hd),
+		.sch-grid :global(.r) {
+			grid-template-columns: 3.4rem 1.8rem repeat(5, minmax(0, 1fr)) 2rem;
+		}
+		.sch-grid :global(.cell) {
+			font-size: 0.58rem;
+		}
+	}
+</style>

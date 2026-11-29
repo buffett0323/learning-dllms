@@ -1,0 +1,204 @@
+---
+// DSpark's Markov head (S04), toy logits. The backbone gives the same logits U_k for position k whatever came
+// before: "course" and "problem" tie, since the block could be "of course" or "no problem". The head adds a bias
+// B(x_{k-1}, ·) from the token just sampled, so the sampled previous token decides which one wins.
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+const cands = ['course', 'problem', 'the', 'a'];
+const base = [2.0, 2.0, 1.1, 1.0];
+const rows = [
+	{ prev: 'of', boost: 0 },
+	{ prev: 'no', boost: 1 },
+];
+const BIAS = 2.4;
+const MAX = base[0] + BIAS;
+---
+
+<figure class="mb">
+	<p class="mb-head">p<sub>k</sub>(v) ∝ exp( U<sub>k</sub>(v) + B(x<sub>k−1</sub>, v) )</p>
+	<div class="mb-rows">
+		{rows.map((r) => (
+			<div class="mb-row">
+				<div class="mb-prev">
+					<span class="tok">{r.prev}</span>
+					<small>x<sub>k−1</sub>, just sampled</small>
+				</div>
+				<span class="mb-arrow">→</span>
+				<div class="mb-bars">
+					{cands.map((c, i) => (
+						<div class="col">
+							<div class="stack" style={`--h:${((base[i] + (i === r.boost ? BIAS : 0)) / MAX) * 100}%`}>
+								{i === r.boost && <span class="bias" style={`flex:${BIAS}`} />}
+								<span class="base" style={`flex:${base[i]}`} />
+							</div>
+							<span class:list={['lab', { win: i === r.boost }]}>{c}</span>
+						</div>
+					))}
+				</div>
+			</div>
+		))}
+	</div>
+	<p class="mb-legend" aria-hidden="true">
+		<span><i class="sw base"></i><span>U<sub>k</sub>: backbone logits, the same in both rows</span></span>
+		<span><i class="sw bias"></i><span>B: bias from the previous token</span></span>
+	</p>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+	.mb {
+		--c-bias: #2f7d4f;
+		--c-prev: #2f6fb3;
+		margin: 2rem 0;
+		padding: 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .mb {
+		--c-bias: #4fb07a;
+		--c-prev: #4f8fd6;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .mb {
+			--c-bias: #4fb07a;
+			--c-prev: #4f8fd6;
+		}
+	}
+	.mb-head {
+		margin: 0 0 1rem;
+		font-family: var(--mono);
+		font-size: 0.8rem;
+		text-align: center;
+		color: var(--muted);
+	}
+	.mb-rows {
+		display: grid;
+		gap: 1.4rem;
+	}
+	.mb-row {
+		display: grid;
+		grid-template-columns: 6.5rem auto minmax(0, 1fr);
+		align-items: end;
+		gap: 0.8rem;
+	}
+	.mb-prev {
+		display: grid;
+		justify-items: center;
+		gap: 0.3rem;
+		align-self: center;
+	}
+	.mb-prev .tok {
+		padding: 0.45rem 1rem;
+		border: 1.5px solid var(--c-prev);
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--c-prev) 12%, var(--surface));
+		font-family: var(--mono);
+		font-weight: 600;
+	}
+	.mb-prev small {
+		font-family: var(--mono);
+		font-size: 0.6rem;
+		color: var(--muted);
+	}
+	.mb-arrow {
+		align-self: center;
+		color: var(--c-prev);
+		font-size: 1.2rem;
+	}
+	.mb-bars {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.8rem;
+		border-bottom: 1.5px solid var(--fg);
+		padding: 0 0.4rem;
+		height: 7.5rem;
+		align-items: end;
+	}
+	.col {
+		display: grid;
+		grid-template-rows: 1fr auto;
+		height: 100%;
+		position: relative;
+	}
+	.stack {
+		align-self: end;
+		display: flex;
+		flex-direction: column;
+		height: var(--h);
+		border-radius: 3px 3px 0 0;
+		overflow: hidden;
+	}
+	.stack .base {
+		background: color-mix(in srgb, var(--fg) 30%, var(--surface));
+	}
+	.stack .bias {
+		background: var(--c-bias);
+	}
+	.lab {
+		position: absolute;
+		bottom: -1.4rem;
+		left: 0;
+		right: 0;
+		text-align: center;
+		font-family: var(--mono);
+		font-size: 0.68rem;
+		color: var(--muted);
+	}
+	.lab.win {
+		color: var(--c-bias);
+		font-weight: 600;
+	}
+	.mb-legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem 1.1rem;
+		margin: 2rem 0 0;
+		font-family: var(--mono);
+		font-size: 0.68rem;
+		color: var(--muted);
+	}
+	.mb-legend > span {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.sw {
+		width: 0.9rem;
+		height: 0.9rem;
+		display: inline-block;
+		border-radius: 2px;
+	}
+	.sw.base {
+		background: color-mix(in srgb, var(--fg) 30%, var(--surface));
+	}
+	.sw.bias {
+		background: var(--c-bias);
+	}
+	.mb-rows .mb-row:first-child .mb-bars {
+		margin-bottom: 1.2rem;
+	}
+	figcaption {
+		margin-top: 0.8rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.mb {
+			padding: 1rem;
+		}
+		.mb-row {
+			grid-template-columns: 4.5rem auto minmax(0, 1fr);
+			gap: 0.5rem;
+		}
+		.mb-bars {
+			gap: 0.4rem;
+		}
+		.lab {
+			font-size: 0.55rem;
+		}
+	}
+</style>

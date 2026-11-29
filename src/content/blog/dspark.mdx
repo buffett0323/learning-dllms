@@ -1,0 +1,116 @@
+---
+title: 'DSpark'
+hook: 'Between left to right and all at once, and verify only what is likely to pass.'
+description: 'DeepSeek''s drafter for DeepSeek-V4. A parallel backbone plus a tiny left-to-right head fixes the disagreeing neighbours of S03; a confidence head and a load-aware scheduler decide, per request and per step, how many drafts the target checks. Why a parallel drafter beats an AR one at all, and what the production numbers do and do not show.'
+pubDate: '2026-11-27'
+---
+
+import SchedulerDemo from '../../components/SchedulerDemo.astro';
+import DSparkArch from '../../components/DSparkArch.astro';
+import MarkovBias from '../../components/MarkovBias.astro';
+
+DSpark (DeepSeek, July 2026; [my notes](../../papers/dspark/)) turns speculative decoding from a fixed recipe into a **dynamic serving policy**. Every request drafts a block, but how many of those drafts the target checks is decided anew at every step, per request, from how likely each draft is to pass and how busy the server is. It runs in production behind DeepSeek-V4.
+
+It answers the two weaknesses S03 ended with, in two parts:
+
+1. **Semi-autoregressive drafting.** Neighbours drafted in parallel can disagree, so acceptance falls along the block. A tiny left-to-right head on a parallel backbone fixes that.
+2. **Confidence-scheduled verification.** A long block is cheap to draft but not always cheap to check. A confidence head and a load-aware scheduler decide how much of it to check.
+
+## Why parallel drafting wins at all
+
+An AR drafter sees each of its own guesses before making the next, so it should draft better than a parallel one. In tokens per round it does not: DFlash beats EAGLE-3. DSpark's Fig. 2 shows why, by measuring each position given that all earlier drafts passed (Qwen3-4B):
+
+| | Position 1 | Later positions |
+|---|---|---|
+| EAGLE-3, 1 layer, AR | math 0.81, chat 0.53 | flat or rising: chat 0.53 → 0.74 |
+| DFlash, 5 layers, parallel | math 0.88, chat 0.72 | falling: chat 0.72 → 0.63 |
+
+At position 1 both see the same context, and the deeper drafter wins. The AR drafter is better per step after that, but position 1 matters most: if it fails, nothing in the block counts. So the goal is DFlash's start with EAGLE-3's tail.
+
+## Semi-autoregressive drafting
+
+Keep DFlash's parallel pass, then add a **sequential head** that samples left to right:
+
+<DSparkArch caption="The backbone reads the anchor and the masks once and gives logits for every position. The head then samples left to right, and each sampled token biases the next position. The heavy part runs once per block; only the tiny part is sequential." />
+
+Position $k$ gets the backbone's logits $U_k$ plus a bias from the token just sampled:
+
+$$
+p_k(v) \propto \exp\big(U_k(v) + B(x_{k-1}, v)\big), \qquad B(x_{k-1}, \cdot) = W_1[x_{k-1}]\, W_2
+$$
+
+$W_1[x]$ is a 256-d row for token $x$, and $W_2$ maps it to vocabulary logits. A step is a lookup, a small matrix product and a softmax, with no transformer layer. If the block could be "of course" or "no problem", once position 1 samples "of", the bias raises "course".
+
+<MarkovBias caption="Toy logits for position k. The backbone cannot tell which phrase the block is in, so “course” and “problem” tie. The token just sampled breaks the tie: after “of”, the bias lifts “course”; after “no”, “problem”. This is the dependency a one-step parallel drafter lacks (S03)." />
+
+Each position stays an ordinary softmax, so the drafter knows the exact probability of every token it drafts. Rejection sampling needs that (S01). A CRF over the whole block, the classic fix in non-autoregressive translation, cannot provide it.
+
+| | DFlash | DSpark | DFlash 2 (S03) |
+|---|---|---|---|
+| Pairs of neighbours | ignored | 256-d bias from the previous token | 256-d score, gated by the drafter's state |
+| How the block is chosen | each position on its own | sampled left to right | greedy path over the top 16 at each position |
+| Extra cost per round | — | 0.2–1.3% (at batch 128) | about 1% |
+
+DFlash 2 came a month later and lands on the same fix.
+
+Results, with every drafter retrained by the authors on the same data and blocks of 7, in tokens per round: about 30% over EAGLE-3 and 16–18% over DFlash on Qwen3 4B to 14B. A 2-layer DSpark beats a 5-layer DFlash. The gain grows with block length: 16% at 7 drafts, 30% at 15, on math.
+
+## Verify what is likely to pass
+
+The second part decides how many drafts the target checks.
+
+**Confidence head.** For each draft $k$, a linear layer predicts $c_k$, the chance it passes given that drafts 1 to $k-1$ passed. The training label is exact: rejection sampling accepts with probability $1 - \tfrac12 \lVert p^d_k - p^t_k \rVert_1$. The chance that the first $j$ drafts all pass is the **survival probability** $a_j = c_1 \cdots c_j$. After calibration, it matches observed rates within about 1%.
+
+<DSparkArch verify caption="Survival can only fall along a block, so checking a prefix up to some cut is always the right shape. Where to cut is not fixed: at light load it is cheap to check more, at heavy load only the near-certain drafts are worth it. Toy values." />
+
+**Where to cut.** Drafts after the cut are never sent to the target, so they waste no target compute; they cost only the drafter's single pass, which is small. The real question is where the cut goes, and a fixed threshold gets it wrong both ways. At **small batch** a target pass is **memory-bound**: checking 16 tokens costs about as much as checking one, so even a 0.3 draft is worth checking. At **large batch** it is **compute-bound**: every checked token takes compute another request could use, and a 0.3 draft mostly wastes it. And the drafts of all requests share one step, so a confident draft of one request should beat a doubtful draft of another.
+
+**Scheduler.** With $R$ requests, request $r$ checking $\ell_r$ drafts:
+
+$$
+B = \sum_r (1 + \ell_r), \qquad \tau = \sum_r \Big(1 + \sum_{j \le \ell_r} a_{r,j}\Big), \qquad \Theta = \frac{\tau}{T(B)}
+$$
+
+$B$ is the tokens the target processes, $\tau$ the tokens expected out, $T(B)$ the step time measured once at startup. Each extra draft adds one token to $B$ and $a_{r,j}$ to $\tau$. Survival only falls along a block, so for any $B$ the best choice is the largest $a$ in the whole batch, and it is always a prefix of each block. The algorithm: sort all drafts by $a$, admit them best first, stop when $\Theta$ drops.
+
+<SchedulerDemo caption="Eight kinds of request, each standing for R/8 requests, each with 5 drafts. A cell shows its survival probability. Toy step time: flat up to a batch of 48, then growing linearly. At 8 requests everything is checked. As the load grows, the scheduler keeps the high-survival drafts of code and math and drops chat's; at 256 requests, checking all 5 would be slower than not speculating." />
+
+**The threshold it implies.** The scheduler sets no threshold, but its stopping rule acts as one. Adding a draft with survival $a$ raises $\Theta$ only if
+
+$$
+a > \Theta \cdot \Delta T,
+$$
+
+where $\Delta T$ is the extra step time for one more token (to first order). Every step runs the target anyway, since each request needs its next token; drafts only add tokens to that pass. At light load the pass is memory-bound, $\Delta T \approx 0$, and every draft is worth checking. At heavy load it is compute-bound, $\Delta T$ is real, and $\Theta$ is high, so a checked token has to be likely to pass to pay for itself. The drafter does not change; only the choice of what to check gets stricter. In the demo above, the lowest admitted survival is 0.68 at 64 requests, 0.77 at 128 and 0.84 at 256, close to $\Theta/120$ each time. This reading is mine, not the paper's.
+
+What this gives:
+
+- **No threshold to tune.** The cut follows the load: at low load step time hardly grows and everything is checked; at high load only near-certain drafts are.
+- **Chat and code are treated differently** without being told. Chat's drafts have low survival and are dropped first.
+- **It cannot be slower than no speculation**, as far as the model of $T(B)$ and the survival estimates are right. The 0.6× of EAGLE-3 with a 60-node tree at 32 requests (S07) is the failure this avoids.
+
+**Stopping at the first drop keeps it lossless.** Survival at draft $k+1$ depends on draft $k$, through the sequential head. A search that looks past the first drop could check draft $k$ only when $k$ happens to lead to a confident continuation, which biases the output toward such tokens. The paper's example: a target distribution of 0.7 and 0.3 is output as 0.85 and 0.15.
+
+## In production
+
+DSpark has replaced MTP-1, one MTP draft per step, behind DeepSeek-V4-Flash and V4-Pro. The drafter has a 3-layer MoE backbone and blocks of at most 5. Three engine details:
+
+- **The batch size is set two steps ahead**, because the engine plans the next step while the current one runs (CUDA graphs, overlapped scheduling). So the number of drafts to check comes from two-step-old scores; which drafts fill the slots still comes from current ones.
+- **The real $T(B)$ is jagged**, falling in steps, so the early stop is dropped. Since the count is fixed from old information, the bias above does not arise.
+- **Attention kernels take a different number of query tokens per request** in one batch.
+
+On live traffic: 60–85% faster per user at the same throughput (Flash), 57–78% (Pro). At typical load the scheduler checks 4–6 tokens per request, against MTP-1's 2, and fewer as concurrency rises.
+
+Read with care:
+
+- **The baseline is weak by design.** MTP-1 was kept because longer static MTP blocks lowered throughput under load. There is no online run of DSpark with a fixed block, so the gain is not split between the drafter and the scheduler.
+- **The +661% and +406% throughput** are at per-user speeds the baseline can barely reach. The authors themselves ask to read them as "now possible", not as speedups.
+- **Their batches stay below compute-bound**, held down by per-request KV-cache limits. There, faster per user and more throughput go together. On a compute-bound server they would trade off.
+- Offline numbers are tokens per round with the scheduler off, not tokens per second.
+
+## References
+
+1. Cheng, Yu, Shao, Li, Xiong et al. *DSpark: Confidence-Scheduled Speculative Decoding with Semi-Autoregressive Generation*. 2026. [arXiv](https://arxiv.org/abs/2607.05147)
+2. Chen, Liang, Liu. *DFlash: Block Diffusion for Flash Speculative Decoding*. ICML 2026. [arXiv](https://arxiv.org/abs/2602.06036)
+3. Gu et al. *Non-Autoregressive Neural Machine Translation*. ICLR 2018.
+4. bycloud. *DSpark: DeepSeek-V4's Insane Compute Optimization Explained*. 2026. [Video](https://www.youtube.com/watch?v=Sl0XXm35JMo)

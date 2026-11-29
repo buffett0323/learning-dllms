@@ -1,0 +1,272 @@
+---
+// DSpark's drafter (S04). A heavy parallel backbone (DFlash) reads the anchor and the masks in one pass and gives
+// logits U_k for every position. A tiny sequential head then samples left to right: each sampled token adds a
+// bias to the next position's logits. With `verify`, survival bars a_j = c_1...c_j sit above the drafts, with
+// where the scheduler cuts at light and at heavy load (toy values).
+interface Props {
+	verify?: boolean;
+	caption?: string;
+}
+const { verify = false, caption } = Astro.props;
+const toks = verify ? ['D', 'E', 'F', 'G', 'H', 'I', 'J'] : ['D', 'E', 'F', 'G'];
+const n = toks.length;
+const W = 760;
+const step = verify ? 104 : 180;
+const x0 = (W - step * (n - 1)) / 2;
+const cx = (i: number) => x0 + i * step;
+const bw = verify ? 70 : 96; // box width
+const top = verify ? 130 : 20; // y of the token row
+const y = {
+	tok: top,
+	seq: top + 64,
+	log: top + 138,
+	par: top + 196,
+	inp: top + 270,
+	lab: top + 324,
+};
+const H = y.lab + 14;
+const surv = [0.95, 0.9, 0.82, 0.66, 0.38, 0.15];
+const tone = (a: number) => (a >= 0.8 ? 'hi' : a >= 0.5 ? 'mid' : 'lo');
+const cutX = (k: number) => (cx(k) + cx(k + 1)) / 2; // cut after draft column k
+const cuts = [
+	{ k: 5, label: 'light load', cls: 'light' },
+	{ k: 3, label: 'heavy load', cls: 'heavy' },
+];
+---
+
+<figure class="da">
+	<svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="DSpark: a parallel backbone gives logits for every position in one pass; a tiny sequential head samples left to right, each token biasing the next.">
+		<defs>
+			<marker id={`da-up-${verify ? 'v' : 'd'}`} viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+				<path d="M0,0 L8,4 L0,8 z" class="ink" />
+			</marker>
+			<marker id={`da-b-${verify ? 'v' : 'd'}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+				<path d="M0,0 L8,4 L0,8 z" class="bf" />
+			</marker>
+		</defs>
+
+		{verify && (
+			<g>
+				<text x="16" y="16" class="t s">survival a = c₁ ⋯ cⱼ</text>
+				<line x1="16" x2={W - 16} y1="104" y2="104" class="axis" />
+				{surv.map((a, j) => (
+					<g>
+						<rect x={cx(j + 1) - 18} y={104 - a * 80} width="36" height={a * 80} rx="2" class:list={['bar', tone(a)]} />
+						<text x={cx(j + 1)} y={98 - a * 80} text-anchor="middle" class="t s">{a.toFixed(2)}</text>
+					</g>
+				))}
+				{cuts.map((c) => (
+					<g class:list={['cut', c.cls]}>
+						<line x1={cutX(c.k)} x2={cutX(c.k)} y1="22" y2={y.tok + 40} />
+						<text x={cutX(c.k)} y="16" text-anchor="middle" class="t s">{c.label}</text>
+					</g>
+				))}
+			</g>
+		)}
+
+		<!-- tokens -->
+		{toks.map((t, i) => (
+			<g>
+				<rect
+					x={cx(i) - bw / 2}
+					y={y.tok}
+					width={bw}
+					height="34"
+					rx="6"
+					class:list={['box', i === 0 ? 'anc' : verify ? tone(surv[i - 1]) : 'out']}
+				/>
+				<text x={cx(i)} y={y.tok + 22} text-anchor="middle" class="t b">{t}</text>
+				{i > 0 && <line x1={cx(i)} x2={cx(i)} y1={y.seq} y2={y.tok + 38} class="up" marker-end={`url(#da-up-${verify ? 'v' : 'd'})`} />}
+			</g>
+		))}
+		<!-- bias arrows: each sampled token into the head at the next position -->
+		{toks.slice(0, -1).map((_, i) => (
+			<path
+				d={`M${cx(i) + 10},${y.tok} C${cx(i) + step * 0.45},${y.tok - 30} ${cx(i + 1) - step * 0.35},${y.tok - 10} ${cx(i + 1) - 14},${y.seq - 4}`}
+				class="bias"
+				marker-end={`url(#da-b-${verify ? 'v' : 'd'})`}
+			/>
+		))}
+
+		<!-- sequential head -->
+		<rect x="12" y={y.seq} width={W - 24} height="44" rx="10" class="blk seq" />
+		<text x={W / 2} y={y.seq + 27} text-anchor="middle" class="t b g">Sequential head · tiny Markov head, left to right</text>
+
+		<!-- logits -->
+		{toks.map((_, i) =>
+			i === 0 ? null : (
+				<g>
+					<rect x={cx(i) - bw / 2} y={y.log} width={bw} height="28" rx="5" class="box lg" />
+					<text x={cx(i)} y={y.log + 18} text-anchor="middle" class="t">U<tspan class="sub" dy="3">{i}</tspan></text>
+					<line x1={cx(i)} x2={cx(i)} y1={y.log} y2={y.seq + 48} class="up" marker-end={`url(#da-up-${verify ? 'v' : 'd'})`} />
+					<line x1={cx(i)} x2={cx(i)} y1={y.par} y2={y.log + 32} class="up" marker-end={`url(#da-up-${verify ? 'v' : 'd'})`} />
+				</g>
+			),
+		)}
+
+		<!-- parallel backbone -->
+		<rect x="12" y={y.par} width={W - 24} height="44" rx="10" class="blk par" />
+		<text x={W / 2} y={y.par + 27} text-anchor="middle" class="t b g">Parallel backbone · heavy (DFlash), one pass</text>
+
+		<!-- inputs -->
+		{toks.map((_, i) => (
+			<g>
+				<rect x={cx(i) - bw / 2} y={y.inp} width={bw} height="32" rx="6" class:list={['box', i === 0 ? 'anc' : 'mask']} />
+				<text x={cx(i)} y={y.inp + 21} text-anchor="middle" class="t">{i === 0 ? 'D' : 'mask'}</text>
+				<line x1={cx(i)} x2={cx(i)} y1={y.inp} y2={y.par + 48} class="up" marker-end={`url(#da-up-${verify ? 'v' : 'd'})`} />
+			</g>
+		))}
+		<text x={W / 2} y={y.lab} text-anchor="middle" class="t s">anchor (the target's last token) + masks</text>
+	</svg>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+	.da {
+		--c-g: #2f7d4f;
+		--c-b: #2f6fb3;
+		--c-p: #7c4dbd;
+		--c-hi: #2f7d4f;
+		--c-mid: #b7791f;
+		--c-lo: #c2410c;
+		margin: 2rem 0;
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .da {
+		--c-g: #4fb07a;
+		--c-b: #4f8fd6;
+		--c-p: #a98be0;
+		--c-hi: #4fb07a;
+		--c-mid: #e0b04f;
+		--c-lo: #e06a2c;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .da {
+			--c-g: #4fb07a;
+			--c-b: #4f8fd6;
+			--c-p: #a98be0;
+			--c-hi: #4fb07a;
+			--c-mid: #e0b04f;
+			--c-lo: #e06a2c;
+		}
+	}
+	svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		font-family: var(--mono);
+	}
+	.t {
+		font-size: 11px;
+		fill: var(--fg);
+	}
+	.t.s {
+		font-size: 10px;
+		fill: var(--muted);
+	}
+	.t.b {
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.t.g {
+		fill: var(--c-g);
+		font-size: 12px;
+	}
+	.sub {
+		font-size: 8px;
+	}
+	.box {
+		fill: var(--surface);
+		stroke: var(--fg);
+		stroke-opacity: 0.5;
+		stroke-width: 1.5;
+	}
+	.box.anc {
+		fill: color-mix(in srgb, var(--accent) 16%, var(--surface));
+		stroke: var(--accent);
+		stroke-opacity: 1;
+	}
+	.box.mask,
+	.box.lg {
+		fill: color-mix(in srgb, var(--c-p) 10%, var(--surface));
+		stroke: var(--c-p);
+		stroke-opacity: 1;
+	}
+	.box.out,
+	.box.hi {
+		fill: color-mix(in srgb, var(--c-hi) 15%, var(--surface));
+		stroke: var(--c-hi);
+		stroke-opacity: 1;
+	}
+	.box.mid {
+		fill: color-mix(in srgb, var(--c-mid) 15%, var(--surface));
+		stroke: var(--c-mid);
+		stroke-opacity: 1;
+	}
+	.box.lo {
+		fill: color-mix(in srgb, var(--c-lo) 14%, var(--surface));
+		stroke: var(--c-lo);
+		stroke-opacity: 1;
+	}
+	.blk {
+		fill: color-mix(in srgb, var(--c-g) 8%, var(--surface));
+		stroke: var(--c-g);
+		stroke-width: 1.8;
+	}
+	.up {
+		stroke: var(--fg);
+		stroke-opacity: 0.6;
+		stroke-width: 1.3;
+	}
+	.bias {
+		fill: none;
+		stroke: var(--c-b);
+		stroke-width: 1.8;
+	}
+	.ink {
+		fill: var(--fg);
+		fill-opacity: 0.6;
+	}
+	.bf {
+		fill: var(--c-b);
+	}
+	.axis {
+		stroke: var(--fg);
+		stroke-opacity: 0.5;
+	}
+	.bar.hi {
+		fill: var(--c-hi);
+	}
+	.bar.mid {
+		fill: var(--c-mid);
+	}
+	.bar.lo {
+		fill: var(--c-lo);
+	}
+	.cut line {
+		stroke: var(--accent);
+		stroke-width: 2.5;
+	}
+	.cut.light line {
+		stroke-dasharray: 6 4;
+		stroke-width: 2;
+		stroke-opacity: 0.7;
+	}
+	.cut text {
+		fill: var(--accent);
+	}
+	figcaption {
+		margin-top: 0.6rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.da {
+			padding: 0.75rem;
+		}
+	}
+</style>
