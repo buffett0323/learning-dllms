@@ -13,7 +13,7 @@ DiffusionGemma (Google DeepMind, July 2026) is Gemma 4 26B A4B, an MoE with 3.8B
 It starts from the **post-trained** Gemma 4 (M07), so thinking mode, images and long context come along. Training uses under 10% of Gemma 4's tokens, in two stages:
 
 1. **SFT**: learn to denoise a 256-token canvas given a clean prefix.
-2. **SD·RL**: one online stage that raises reward and cuts the number of denoising steps at once (M11). It takes tokens per forward from about 5 to about 20.
+2. **SD·RL**: one online stage that raises reward and cuts the number of denoising steps at once (M13). It takes tokens per forward from about 5 to about 20.
 
 Almost every design choice differs from the masked models of M03–M08. This note goes through them in decoding order.
 

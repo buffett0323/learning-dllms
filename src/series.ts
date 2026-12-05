@@ -39,17 +39,17 @@ export const tracks: Track[] = [
 				],
 			},
 			{
-				title: 'Steering',
-				notes: [
-					{ slug: 'constrained-decoding', title: 'Constrained decoding', hook: 'Grammars, when the order is not left to right.' },
-					{ slug: 'rl', title: 'RL for dLLMs', hook: 'Policy gradients without a tractable likelihood.' },
-				],
-			},
-			{
 				title: 'Beyond masks',
 				notes: [
 					{ slug: 'continuous-diffusion', title: 'Continuous diffusion', hook: 'Gaussian noise for a vocabulary after all: put the tokens in a small space first.' },
 					{ slug: 'diffusiongemma', title: 'DiffusionGemma', hook: 'Random tokens, not masks: a canvas that keeps revising itself, and stops once it is sure.' },
+				],
+			},
+			{
+				title: 'Steering',
+				notes: [
+					{ slug: 'constrained-decoding', title: 'Constrained decoding', hook: 'Grammars, when the order is not left to right.' },
+					{ slug: 'rl', title: 'RL for dLLMs', hook: 'Policy gradients without a tractable likelihood.' },
 				],
 			},
 		],

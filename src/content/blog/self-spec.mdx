@@ -55,7 +55,7 @@ This works for the same reason as Parallel Reconsideration's second look (S05): 
 
 ## DiffusionGemma: both modes in one checkpoint
 
-DiffusionGemma (M13) is Gemma 4 (25.2B total, 3.8B active, MoE) fine-tuned into a block diffusion model with 256-token canvases. Its main mode is **pure diffusion, no verifier**. {/*: about 12 denoising steps per canvas, about 20 tokens per forward, 1,479 tokens per second on one H100 at batch 1. Gemma 4 with MTP speculative decoding gets 303. The price is quality: diffusion mode scores below Gemma 4.*/}
+DiffusionGemma (M11) is Gemma 4 (25.2B total, 3.8B active, MoE) fine-tuned into a block diffusion model with 256-token canvases. Its main mode is **pure diffusion, no verifier**. {/*: about 12 denoising steps per canvas, about 20 tokens per forward, 1,479 tokens per second on one H100 at batch 1. Gemma 4 with MTP speculative decoding gets 303. The price is quality: diffusion mode scores below Gemma 4.*/}
 The same weights still run as an AR model with a causal mask, and that mode scores **between** diffusion mode and the original Gemma 4. So one checkpoint has three ways to serve:
 
 | Mode | Speed | Quality |

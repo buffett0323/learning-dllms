@@ -12,21 +12,23 @@ const published = series.filter((s) => s.post);
 const first = published[0] ?? loose[0];
 const inTrack = (id: string) => series.filter((s) => s.track?.id === id);
 const fmt = (d: Date) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'short' });
+const total = series.length;
 const href = (slug: string) => withBase(`/posts/${slug}/`);
 ---
 
 <Base>
 	<main class="home">
 		<section class="hero">
-			<p class="kicker">Learning notes · diffusion language models</p>
-			<MaskedTitle tokens={['Diffusion', ' LLMs', ',', ' un', 'masked', '.']} />
-			<InferenceHero />
-			<div class="hero-actions">
-				<div class="hero-buttons">
+			<div class="intro">
+				<p class="kicker">Learning notes · {published.length} of {total} notes</p>
+				<MaskedTitle tokens={['Diffusion', ' LLMs', ',', ' un', 'masked', '.']} />
+				<p class="sub">{site.description}</p>
+				<p class="by">Written and drawn by <a href={site.author.url}>{site.author.name}</a>.</p>
+				<div class="cta">
 					{
 						first && (
 							<a class="btn primary" href={href(first.slug)}>
-								Start reading →
+								Start at {first.code ?? 'the first note'} →
 							</a>
 						)
 					}
@@ -34,7 +36,7 @@ const href = (slug: string) => withBase(`/posts/${slug}/`);
 						★ Star on GitHub
 					</a>
 				</div>
-				<div class="progress" aria-label={`${published.length} of ${series.length} notes published`}>
+				<div class="progress" aria-label={`${published.length} of ${total} notes published`}>
 					{
 						tracks.map((t) => (
 							<span class="progress-track" aria-hidden="true">
@@ -47,65 +49,62 @@ const href = (slug: string) => withBase(`/posts/${slug}/`);
 							</span>
 						))
 					}
-					<span class="progress-label">{published.length} / {series.length} unmasked</span>
 				</div>
 			</div>
+			<figure class="demo">
+				<InferenceHero />
+			</figure>
 		</section>
 
-		<section class="tracks" aria-label="Roadmap">
-			{
-				tracks.map((track) => {
-					const notes = inTrack(track.id);
-					const done = notes.filter((n) => n.post).length;
-					return (
-						<section class="track" id={track.id}>
-							<header class="track-head">
-								<span class="track-code" aria-hidden="true">
-									{track.code}
-								</span>
-								<div>
-									<p class="kicker">
-										Track {track.code} · {done} / {notes.length} published
-									</p>
-									<h2>{track.title}</h2>
-								</div>
-							</header>
-							<p class="track-blurb">{track.blurb}</p>
-							{track.groups.map((group) => (
-								<div class="group">
-									<h3 class="kicker">{group.title}</h3>
-									<ol class="notes">
-										{notes
-											.filter((n) => n.group === group.title)
-											.map((n) => (
-												<li class:list={{ planned: !n.post }}>
-													{n.post ? (
-														<a href={href(n.slug)}>
-															<span class="n">{n.code}</span>
-															<span class="t">{n.title}</span>
-															<span class="h">{n.hook}</span>
-															<span class="s">{fmt(n.post.data.pubDate)}</span>
-														</a>
-													) : (
-														<div>
-															<span class="n">{n.code}</span>
-															<span class="t">{n.title}</span>
-															<span class="h">{n.hook}</span>
-															<span class="s">
-																<span class="pill">planned</span>
-															</span>
-														</div>
-													)}
-												</li>
-											))}
-									</ol>
-								</div>
-							))}
-						</section>
-					);
-				})
-			}
-		</section>
+		{
+			tracks.map((track) => {
+				const notes = inTrack(track.id);
+				const done = notes.filter((n) => n.post).length;
+				return (
+					<section class="track" id={track.id}>
+						<header class="track-head">
+							<span class="track-code" aria-hidden="true">
+								{track.code}
+							</span>
+							<div>
+								<p class="kicker">
+									Track {track.code} · {done} / {notes.length} published
+								</p>
+								<h2>{track.title}</h2>
+							</div>
+						</header>
+						<p class="blurb">{track.blurb}</p>
+						{track.groups.map((group) => (
+							<div class="toc">
+								<h3>{group.title}</h3>
+								<ol>
+									{notes
+										.filter((n) => n.group === group.title)
+										.map((n) => (
+											<li>
+												{n.post ? (
+													<a href={href(n.slug)}>
+														<span class="n">{n.code}</span>
+														<span class="t">{n.title}</span>
+														<span class="h">{n.hook}</span>
+													</a>
+												) : (
+													<div class="dim">
+														<span class="n">{n.code}</span>
+														<span class="t">{n.title}</span>
+														<span class="h">{n.hook}</span>
+														<em>planned</em>
+													</div>
+												)}
+											</li>
+										))}
+								</ol>
+							</div>
+						))}
+					</section>
+				);
+			})
+		}
 
 		{
 			papers.length > 0 && (
@@ -123,31 +122,29 @@ const href = (slug: string) => withBase(`/posts/${slug}/`);
 							</h2>
 						</div>
 					</header>
-					<p class="track-blurb">The papers behind the notes, as the original PDFs with my highlights and margin notes.</p>
-					<div class="group">
-						<PaperList papers={papers} />
-					</div>
+					<p class="blurb">The papers behind the notes, as the original PDFs with my highlights and margin notes.</p>
+					<PaperList papers={papers} compact />
 				</section>
 			)
 		}
 
 		{
 			loose.length > 0 && (
-				<section class="loose">
-					<p class="kicker">Also</p>
+				<section class="track">
 					<h2>Other notes</h2>
-					<ol class="notes">
-						{loose.map((n) => (
-							<li>
-								<a href={href(n.slug)}>
-									<span class="n">··</span>
-									<span class="t">{n.title}</span>
-									<span class="h">{n.hook}</span>
-									<span class="s">{fmt(n.post!.data.pubDate)}</span>
-								</a>
-							</li>
-						))}
-					</ol>
+					<div class="toc">
+						<ol>
+							{loose.map((n) => (
+								<li>
+									<a href={href(n.slug)}>
+										<span class="n">{fmt(n.post!.data.pubDate)}</span>
+										<span class="t">{n.title}</span>
+										<span class="h">{n.hook}</span>
+									</a>
+								</li>
+							))}
+						</ol>
+					</div>
 				</section>
 			)
 		}
@@ -156,33 +153,53 @@ const href = (slug: string) => withBase(`/posts/${slug}/`);
 
 <style>
 	.home {
-		max-width: 72rem;
-		margin: 0 auto;
-		padding: 0 1.25rem;
+		max-width: 76rem;
+		padding: 3.5rem 3.5rem 0;
 	}
 	.hero {
-		padding: 5.5rem 0 4.5rem;
-		display: flex;
-		flex-direction: column;
-		gap: 1.4rem;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+		align-items: start;
+		gap: 3.5rem;
+		margin-bottom: 3.5rem;
 	}
-	.hero-actions {
-		margin-top: 0.8rem;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 1.25rem 2rem;
+	.intro :global(.masked-title h1) {
+		font-size: clamp(2.2rem, 3.6vw, 3rem);
 	}
-	.hero-buttons {
+	.sub {
+		margin: 1rem 0 0.4rem;
+		font-size: 1.15rem;
+		line-height: 1.5;
+		color: var(--muted);
+	}
+	.by {
+		margin: 0 0 1.5rem;
+		font-size: 0.95rem;
+		color: var(--muted);
+	}
+	.by a {
+		color: var(--fg);
+		text-decoration: none;
+		border-bottom: 1px solid var(--line);
+	}
+	.by a:hover {
+		border-color: var(--accent);
+	}
+	.cta {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.6rem;
 	}
+	.cta .btn {
+		border-radius: 999px;
+		padding-left: 1.1rem;
+		padding-right: 1.1rem;
+	}
 	.progress {
-		display: inline-flex;
+		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
 		gap: 0.6rem 1.1rem;
+		margin-top: 1.6rem;
 		font-family: var(--mono);
 		font-size: 0.75rem;
 		color: var(--muted);
@@ -209,12 +226,17 @@ const href = (slug: string) => withBase(`/posts/${slug}/`);
 	.cell.on {
 		background: var(--accent);
 	}
+	.demo {
+		margin: 0;
+		padding: 1rem 1.1rem;
+		border: 1px solid var(--line);
+		border-radius: 14px;
+		background: var(--surface);
+	}
 
-	.tracks {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 3.5rem;
-		padding-top: 3rem;
+	.track {
+		padding-top: 2.75rem;
+		margin-top: 2.75rem;
 		border-top: 1px solid var(--line);
 	}
 	.track-head {
@@ -226,143 +248,137 @@ const href = (slug: string) => withBase(`/posts/${slug}/`);
 		flex: 0 0 auto;
 		display: grid;
 		place-items: center;
-		width: 3.1rem;
-		height: 3.1rem;
+		width: 2.8rem;
+		height: 2.8rem;
 		border-radius: 10px;
 		font-family: var(--mono);
-		font-size: 1.4rem;
+		font-size: 1.25rem;
 		font-weight: 600;
 		color: var(--accent);
 		background: var(--accent-soft);
 	}
-	.track-head h2 {
-		margin: 0.25rem 0 0;
-		font-size: 1.75rem;
+	.track h2 {
+		margin: 0.2rem 0 0;
+		font-size: 1.6rem;
 		line-height: 1.15;
 		letter-spacing: -0.015em;
 	}
-	.track-blurb {
-		margin: 1.1rem 0 0;
-		font-size: 1.02rem;
+	.track h2 a {
+		text-decoration: none;
+	}
+	.track h2 a:hover {
+		color: var(--accent);
+	}
+	.blurb {
+		max-width: 46rem;
+		margin: 0.9rem 0 0;
+		font-size: 1rem;
 		line-height: 1.6;
 		color: var(--muted);
 	}
-	.group {
-		margin-top: 2rem;
-	}
-	.group h3 {
-		padding-bottom: 0.5rem;
-		margin-bottom: 0.4rem;
-		border-bottom: 1px dashed var(--line);
-		font-weight: 500;
-	}
 
-	.notes {
+	.toc {
+		margin-top: 1.8rem;
+	}
+	.toc h3 {
+		margin: 0 0 0.75rem;
+		font-family: var(--mono);
+		font-size: 0.72rem;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+	.toc ol {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-	}
-	.notes li > * {
 		display: grid;
-		grid-template-columns: 2.6rem minmax(0, 1fr) auto;
-		grid-template-areas:
-			'n t s'
-			'. h h';
-		column-gap: 0.6rem;
-		row-gap: 0.1rem;
-		padding: 0.75rem 0.8rem;
-		margin: 0 -0.8rem;
-		border-radius: 8px;
-		text-decoration: none;
-		transition: background 150ms;
+		grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+		gap: 0.9rem;
 	}
-	.notes a:hover {
+	.toc li > a,
+	.toc li > .dim {
+		display: block;
+		height: 100%;
+		padding: 0.95rem 1.05rem 1rem;
+		border: 1px solid var(--line);
+		border-radius: 12px;
 		background: var(--surface);
-		box-shadow: 0 0 0 1px var(--line);
+		text-decoration: none;
+		transition:
+			border-color 150ms,
+			transform 120ms;
 	}
-	.notes a:hover .t {
-		color: var(--accent);
+	.toc li > a:hover {
+		border-color: var(--accent);
+		transform: translateY(-1px);
+	}
+	.toc li > .dim {
+		position: relative;
+		background: none;
+		border-style: dashed;
 	}
 	.n {
-		grid-area: n;
+		display: block;
+		margin-bottom: 0.4rem;
 		font-family: var(--mono);
-		font-size: 0.78rem;
+		font-size: 0.72rem;
 		color: var(--faint);
-		padding-top: 0.2rem;
 	}
-	.notes a .n {
+	.toc a .n {
 		color: var(--accent);
 	}
 	.t {
-		grid-area: t;
+		display: block;
+		margin-bottom: 0.2rem;
+		font-size: 1.05rem;
 		font-weight: 600;
-		font-size: 1.08rem;
-		line-height: 1.4;
-		transition: color 150ms;
+		line-height: 1.3;
+		letter-spacing: -0.01em;
 	}
 	.h {
-		grid-area: h;
-		font-size: 0.95rem;
-		line-height: 1.5;
+		display: block;
+		font-size: 0.9rem;
+		line-height: 1.45;
 		color: var(--muted);
 	}
-	.s {
-		grid-area: s;
-		font-family: var(--mono);
-		font-size: 0.72rem;
-		color: var(--muted);
-		padding-top: 0.25rem;
-		white-space: nowrap;
-	}
-	.planned .t {
+	.dim .t {
 		color: var(--muted);
 		font-weight: 500;
 	}
-	.planned .h {
+	.dim .h {
 		color: var(--faint);
 	}
-	.pill {
-		padding: 0.15rem 0.45rem;
-		border-radius: 4px;
-		background: repeating-linear-gradient(-45deg, var(--mask) 0 4px, var(--mask-hatch) 4px 6px);
-		color: var(--fg);
+	.dim em {
+		position: absolute;
+		top: 0.95rem;
+		right: 1rem;
+		font-style: normal;
+		font-family: var(--mono);
+		font-size: 0.62rem;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--faint);
+	}
+	.reading :global(.paper-list),
+	.reading > :global(ol),
+	.reading > :global(ul) {
+		margin-top: 1.5rem;
 	}
 
-	.reading {
-		margin-top: 4rem;
-		padding-top: 3rem;
-		border-top: 1px solid var(--line);
-		max-width: calc(50% - 1.75rem);
-	}
-	.reading h2 a {
-		text-decoration: none;
-	}
-	.reading h2 a:hover {
-		color: var(--accent);
-	}
-
-	.loose {
-		margin-top: 4rem;
-		padding-top: 2.5rem;
-		border-top: 1px solid var(--line);
-		max-width: 36rem;
-	}
-	.loose h2 {
-		margin: 0.4rem 0 1rem;
-		font-size: 1.5rem;
-	}
-
-	@media (max-width: 900px) {
+	@media (max-width: 1200px) {
+		.home {
+			padding: 2.5rem 1.75rem 0;
+		}
 		.hero {
-			padding: 3.5rem 0 3rem;
+			grid-template-columns: minmax(0, 1fr);
+			gap: 2rem;
 		}
-		.reading {
-			max-width: none;
-		}
-		.tracks {
-			grid-template-columns: 1fr;
-			gap: 3.5rem;
-			padding-top: 2.5rem;
+	}
+	@media (max-width: 640px) {
+		.home {
+			padding: 1.75rem 1rem 0;
 		}
 	}
 </style>

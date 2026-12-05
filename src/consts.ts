@@ -10,7 +10,7 @@ export const SITE_TITLE = site.name;
 export const SITE_DESCRIPTION = site.description;
 
 // The site lives under a sub-path (see `base` in astro.config.mjs), so internal
-// links must be prefixed. Pass paths starting with '/', e.g. withBase('/about/').
+// links must be prefixed. Pass paths starting with '/', e.g. withBase('/papers/').
 export function withBase(path: string) {
 	return import.meta.env.BASE_URL.replace(/\/$/, '') + path;
 }

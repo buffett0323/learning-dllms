@@ -29,19 +29,19 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 | M08 | [Block diffusion](https://buffett0323.github.io/learning-dllms/posts/block-diffusion/) | Autoregressive across blocks, diffusion within them. | live |
 | M09 | [MoE dLLMs](https://buffett0323.github.io/learning-dllms/posts/moe-dllm/) | Sparse experts, dense blocks: every token in the block wakes up its own experts. | live |
 
-#### Steering
-
-| # | Note | Hook | Status |
-| --- | --- | --- | --- |
-| M10 | Constrained decoding | Grammars, when the order is not left to right. | planned |
-| M11 | RL for dLLMs | Policy gradients without a tractable likelihood. | planned |
-
 #### Beyond masks
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| M12 | [Continuous diffusion](https://buffett0323.github.io/learning-dllms/posts/continuous-diffusion/) | Gaussian noise for a vocabulary after all: put the tokens in a small space first. | live |
-| M13 | [DiffusionGemma](https://buffett0323.github.io/learning-dllms/posts/diffusiongemma/) | Random tokens, not masks: a canvas that keeps revising itself, and stops once it is sure. | live |
+| M10 | [Continuous diffusion](https://buffett0323.github.io/learning-dllms/posts/continuous-diffusion/) | Gaussian noise for a vocabulary after all: put the tokens in a small space first. | live |
+| M11 | [DiffusionGemma](https://buffett0323.github.io/learning-dllms/posts/diffusiongemma/) | Random tokens, not masks: a canvas that keeps revising itself, and stops once it is sure. | live |
+
+#### Steering
+
+| # | Note | Hook | Status |
+| --- | --- | --- | --- |
+| M12 | Constrained decoding | Grammars, when the order is not left to right. | planned |
+| M13 | RL for dLLMs | Policy gradients without a tractable likelihood. | planned |
 
 ### Into Production
 

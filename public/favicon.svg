@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- Three lines of tokens, filled out of order: orange = decoded, beige = still [MASK]. -->
-  <style>.a{fill:#c2410c}.m{fill:#cbc4b7}@media (prefers-color-scheme:dark){.a{fill:#f08a4b}.m{fill:#4a4640}}</style>
+  <!-- Three lines of tokens, filled out of order: blue = decoded, beige = still [MASK]. -->
+  <style>.a{fill:#2a7fc9}.m{fill:#cbc4b7}@media (prefers-color-scheme:dark){.a{fill:#6ab4ef}.m{fill:#4a4640}}</style>
   <rect class="a" x="2" y="4" width="10" height="6" rx="2"/>
   <rect class="m" x="14" y="4" width="16" height="6" rx="2"/>
   <rect class="m" x="2" y="13" width="15" height="6" rx="2"/>

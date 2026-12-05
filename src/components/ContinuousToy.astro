@@ -1,5 +1,5 @@
 ---
-// M12: continuous diffusion on a 2-d toy. Three tokens on the unit circle (cat, dog, car). One position starts
+// M10: continuous diffusion on a 2-d toy. Three tokens on the unit circle (cat, dog, car). One position starts
 // from Gaussian noise and is denoised with DDIM over 8 steps, alpha_t = cos(pi t / 2), sigma_t = sin(pi t / 2).
 // Toy "model": logits = context logits (what the transformer would conclude from "The ___ barked") plus Plaid's
 // output prior (alpha_t / sigma_t^2) z·e_v. Probabilities -> e_hat = sum p_v e_v -> DDIM step. At t = 0 the

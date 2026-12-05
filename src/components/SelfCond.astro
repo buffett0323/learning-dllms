@@ -1,5 +1,5 @@
 ---
-// DiffusionGemma's self-conditioning path (M13), as in the Hugging Face reference implementation
+// DiffusionGemma's self-conditioning path (M11), as in the Hugging Face reference implementation
 // (DiffusionGemmaSelfConditioning): last step's logits -> softmax -> times the embedding table = a soft embedding
 // per position; RMSNorm and a Gemma-style gated MLP; added to the canvas token embeddings, then RMSNorm; into the
 // bidirectional decoder. Step 1 has no previous logits, so the signal is zero. Only the decoder has this module.

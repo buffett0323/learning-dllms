@@ -5,6 +5,7 @@ import '@fontsource-variable/jetbrains-mono';
 import 'katex/dist/katex.min.css';
 import '../styles/global.css';
 import { site, withBase } from '../consts';
+import { getSeries, tracks } from '../series';
 
 interface Props {
 	title?: string;
@@ -14,9 +15,12 @@ interface Props {
 const { title, description = site.description } = Astro.props;
 const fullTitle = title ? `${title} · ${site.name}` : site.name;
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
-// Path relative to the base, e.g. '', 'about/', 'posts/01-why-diffusion/'
+// Path relative to the base, e.g. '', 'papers/', 'posts/why-diffusion/'
 const path = Astro.url.pathname.slice(withBase('/').length);
-const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ? 'papers' : 'notes';
+const section = path.startsWith('papers') ? 'papers' : 'notes';
+const currentSlug = path.startsWith('posts/') ? path.slice(6).replace(/\/$/, '') : '';
+const { series } = await getSeries();
+const inTrack = (id: string) => series.filter((s) => s.track?.id === id);
 ---
 
 <!doctype html>
@@ -50,52 +54,106 @@ const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ?
 		</script>
 	</head>
 	<body>
-		<header class="topbar">
-			<div class="topbar-inner">
-				<a class="brand" href={withBase('/')}>
-					<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-						<rect class="on" x="2" y="4" width="10" height="6" rx="2"></rect>
-						<rect style="--d: 2" x="14" y="4" width="16" height="6" rx="2"></rect>
-						<rect style="--d: 0" x="2" y="13" width="15" height="6" rx="2"></rect>
-						<rect class="on" x="19" y="13" width="11" height="6" rx="2"></rect>
-						<rect class="on" x="2" y="22" width="19" height="6" rx="2"></rect>
-						<rect style="--d: 1" x="23" y="22" width="7" height="6" rx="2"></rect>
-					</svg>
-					{site.name}
-				</a>
-				<nav class="topnav" aria-label="Site">
-					<a href={withBase('/')} aria-current={section === 'notes' ? 'page' : undefined}>Notes</a>
-					<a href={withBase('/papers/')} aria-current={section === 'papers' ? 'page' : undefined}>Papers</a>
-					<a href={withBase('/about/')} aria-current={section === 'about' ? 'page' : undefined}>About</a>
-					<button class="theme-toggle" type="button" aria-label="Toggle dark mode">
-						<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"
-							><circle cx="12" cy="12" r="4.2"></circle><path
-								d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"
-							></path></svg
-						>
-						<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"
-							><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"></path></svg
-						>
-					</button>
-				</nav>
-			</div>
-		</header>
+		<div class="shell">
+			<nav class="sidebar" aria-label="Notes">
+				<div class="brandrow">
+					<a class="brand" href={withBase('/')}>
+						<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+							<rect class="on" x="2" y="4" width="10" height="6" rx="2"></rect>
+							<rect style="--d: 2" x="14" y="4" width="16" height="6" rx="2"></rect>
+							<rect style="--d: 0" x="2" y="13" width="15" height="6" rx="2"></rect>
+							<rect class="on" x="19" y="13" width="11" height="6" rx="2"></rect>
+							<rect class="on" x="2" y="22" width="19" height="6" rx="2"></rect>
+							<rect style="--d: 1" x="23" y="22" width="7" height="6" rx="2"></rect>
+						</svg>
+						{site.name}
+					</a>
+					<button class="menu" type="button" aria-expanded="false" aria-controls="navbody">Notes</button>
+				</div>
+				<div class="navbody" id="navbody">
+					<p class="tagline">Diffusion language models, from the objective to serving.</p>
+					<div class="sitenav">
+						<a href={withBase('/')} aria-current={section === 'notes' && !currentSlug ? 'page' : undefined}>Home</a>
+						<a href={withBase('/papers/')} aria-current={section === 'papers' ? 'page' : undefined}>Papers</a>
+						<button class="theme-toggle" type="button" aria-label="Toggle dark mode">
+							<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"
+								><circle cx="12" cy="12" r="4.2"></circle><path
+									d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"
+								></path></svg
+							>
+							<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"
+								><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"></path></svg
+							>
+						</button>
+					</div>
+					{
+						tracks.map((t) => (
+							<div class="part">
+								<div class="part-title">
+									{t.code} · {t.title}
+								</div>
+								<ol>
+									{inTrack(t.id).map((n) =>
+										n.post ? (
+											<li class:list={{ current: n.slug === currentSlug }}>
+												<a href={withBase(`/posts/${n.slug}/`)} aria-current={n.slug === currentSlug ? 'page' : undefined}>
+													<span class="n">{n.code}</span>
+													{n.title}
+												</a>
+											</li>
+										) : (
+											<li class="soon">
+												<span>
+													<span class="n">{n.code}</span>
+													{n.title}
+												</span>
+											</li>
+										),
+									)}
+								</ol>
+							</div>
+						))
+					}
+					<p class="byline">
+						by <a href={site.author.url}>{site.author.name}</a>
+					</p>
+					<p class="sidelinks">
+						<a href={site.repo} target="_blank" rel="noopener">★ Star on GitHub</a>
+						<a href={withBase('/rss.xml')}>RSS</a>
+					</p>
+				</div>
+			</nav>
 
-		<slot />
+			<div class="maincol">
+				<slot />
 
-		<footer class="site-footer">
-			<div class="footer-inner">
-				<p>
-					Written by <a href={site.author.url}>{site.author.name}</a>. Notes are works in progress; corrections welcome.
-				</p>
-				<p class="footer-links">
-					<a href={site.repo}>Source</a>
-					<a href={withBase('/rss.xml')}>RSS</a>
-				</p>
+				<footer class="site-footer">
+					<div class="footer-inner">
+						<p>
+							Written by <a href={site.author.url}>{site.author.name}</a>. Notes are works in progress; corrections welcome.
+						</p>
+						<p class="footer-links">
+							<a href={site.repo}>Source</a>
+							<a href={withBase('/rss.xml')}>RSS</a>
+						</p>
+					</div>
+				</footer>
 			</div>
-		</footer>
+		</div>
 
 		<script>
+			const sidebar = document.querySelector<HTMLElement>('.sidebar');
+			const menu = sidebar?.querySelector<HTMLButtonElement>('.menu');
+			menu?.addEventListener('click', () => {
+				const open = sidebar!.classList.toggle('open');
+				menu.setAttribute('aria-expanded', String(open));
+			});
+			// Keep the current note visible in a long sidebar.
+			const cur = sidebar?.querySelector<HTMLElement>('li.current');
+			if (cur && sidebar && getComputedStyle(sidebar).position === 'sticky') {
+				const r = cur.getBoundingClientRect();
+				if (r.bottom > window.innerHeight - 40) sidebar.scrollTop = cur.offsetTop - window.innerHeight / 3;
+			}
 			const root = document.documentElement;
 			const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
 			document.querySelector('.theme-toggle')?.addEventListener('click', () => {
@@ -111,30 +169,48 @@ const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ?
 </html>
 
 <style>
-	.topbar {
+	.shell {
+		--sidebar: 17.5rem;
+		display: grid;
+		grid-template-columns: var(--sidebar) minmax(0, 1fr);
+		min-height: 100vh;
+	}
+	.maincol {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.maincol > :global(main) {
+		flex: 1;
+	}
+
+	/* ---------- Sidebar ---------- */
+	.sidebar {
 		position: sticky;
 		top: 0;
-		z-index: 10;
-		background: color-mix(in srgb, var(--bg) 88%, transparent);
-		backdrop-filter: blur(8px);
-		border-bottom: 1px solid var(--line);
-	}
-	.topbar-inner {
-		max-width: 72rem;
-		margin: 0 auto;
-		padding: 0 1.25rem;
-		height: 3.5rem;
+		height: 100vh;
+		overflow: auto;
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
+		flex-direction: column;
+		padding: 1.5rem 1.4rem 1.25rem;
+		background: var(--panel);
+		border-right: 1px solid var(--line);
+		font-family: var(--sans);
+	}
+	.brandrow,
+	.navbody {
+		display: contents;
+	}
+	.menu {
+		display: none;
 	}
 	.brand {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.55rem;
 		font-family: var(--mono);
-		font-size: 0.9rem;
-		font-weight: 600;
+		font-size: 0.95rem;
+		font-weight: 650;
 		text-decoration: none;
 		white-space: nowrap;
 	}
@@ -159,35 +235,111 @@ const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ?
 			transition-delay: 0ms;
 		}
 	}
-	.topnav {
+	.tagline {
+		margin: 0.45rem 0 1rem;
+		font-size: 0.8rem;
+		line-height: 1.45;
+		color: var(--muted);
+	}
+	.sitenav {
 		display: flex;
 		align-items: center;
-		gap: 0.25rem;
+		gap: 0.15rem;
+		margin: 0 -0.55rem 1.4rem;
 		font-family: var(--mono);
-		font-size: 0.82rem;
+		font-size: 0.78rem;
 	}
-	.topnav a {
-		padding: 0.4rem 0.7rem;
+	.sitenav a {
+		padding: 0.3rem 0.55rem;
 		border-radius: 6px;
 		text-decoration: none;
 		color: var(--muted);
 	}
-	.topnav a:hover {
+	.sitenav a:hover {
 		color: var(--fg);
 	}
-	.topnav a[aria-current='page'] {
-		color: var(--fg);
-		background: var(--code-bg);
+	.sitenav a[aria-current='page'] {
+		color: var(--accent);
+		background: var(--accent-soft);
 	}
-	@media (max-width: 480px) {
-		.topnav a {
-			padding: 0.4rem 0.45rem;
-		}
+	.part {
+		margin-bottom: 1.1rem;
+	}
+	.part-title {
+		margin: 0 0 0.3rem;
+		font-family: var(--mono);
+		font-size: 0.64rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--faint);
+	}
+	.part ol {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.part li a,
+	.part li > span {
+		display: grid;
+		grid-template-columns: 2.2rem 1fr;
+		align-items: baseline;
+		gap: 0.2rem;
+		margin: 0 -0.6rem;
+		padding: 0.28rem 0.6rem;
+		border-radius: 7px;
+		font-size: 0.86rem;
+		line-height: 1.3;
+		text-decoration: none;
+	}
+	.part li a:hover {
+		background: color-mix(in srgb, var(--fg) 5%, transparent);
+	}
+	.part .n {
+		font-family: var(--mono);
+		font-size: 0.68rem;
+		color: var(--faint);
+		font-variant-numeric: tabular-nums;
+	}
+	.part li.current a {
+		background: var(--accent-soft);
+		color: var(--accent);
+		font-weight: 600;
+	}
+	.part li.current .n {
+		color: var(--accent);
+	}
+	.part li.soon > span {
+		color: var(--muted);
+		opacity: 0.7;
+	}
+	.byline {
+		margin: auto 0 0;
+		padding-top: 1.25rem;
+		font-size: 0.75rem;
+		color: var(--faint);
+	}
+	.byline a {
+		color: var(--muted);
+	}
+	.sidelinks {
+		display: flex;
+		gap: 1rem;
+		margin: 0.35rem 0 0;
+		font-family: var(--mono);
+		font-size: 0.72rem;
+	}
+	.sidelinks a {
+		color: var(--muted);
+		text-decoration: none;
+	}
+	.byline a:hover,
+	.sidelinks a:hover {
+		color: var(--accent);
 	}
 	.theme-toggle {
-		margin-left: 0.35rem;
-		width: 2.1rem;
-		height: 2.1rem;
+		margin-left: auto;
+		width: 2rem;
+		height: 2rem;
 		display: grid;
 		place-items: center;
 		border-radius: 6px;
@@ -201,8 +353,8 @@ const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ?
 		border-color: var(--line);
 	}
 	.theme-toggle svg {
-		width: 1.05rem;
-		height: 1.05rem;
+		width: 1rem;
+		height: 1rem;
 		fill: none;
 		stroke: currentColor;
 		stroke-width: 1.6;
@@ -226,6 +378,62 @@ const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ?
 		}
 	}
 
+	/* Narrow screens: the sidebar becomes a top bar with a menu. */
+	@media (max-width: 900px) {
+		.shell {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.sidebar {
+			position: sticky;
+			top: 0;
+			z-index: 20;
+			height: auto;
+			max-height: 100vh;
+			padding: 0.7rem 1rem;
+			border-right: 0;
+			border-bottom: 1px solid var(--line);
+		}
+		.brandrow {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 1rem;
+		}
+		.menu {
+			display: inline-flex;
+			align-items: center;
+			height: 2.1rem;
+			padding: 0 0.9rem;
+			border: 1px solid var(--line);
+			border-radius: 999px;
+			background: var(--surface);
+			color: var(--fg);
+			font: 500 0.82rem var(--mono);
+			cursor: pointer;
+		}
+		.menu::after {
+			content: '▾';
+			margin-left: 0.4rem;
+			color: var(--muted);
+		}
+		.sidebar.open .menu::after {
+			content: '▴';
+		}
+		.navbody {
+			display: none;
+		}
+		.sidebar.open .navbody {
+			display: block;
+			padding-top: 0.6rem;
+			padding-bottom: 0.5rem;
+		}
+		.part li a,
+		.part li > span {
+			padding-top: 0.42rem;
+			padding-bottom: 0.42rem;
+		}
+	}
+
 	.site-footer {
 		border-top: 1px solid var(--line);
 		margin-top: 5rem;
@@ -233,7 +441,7 @@ const section = path.startsWith('about') ? 'about' : path.startsWith('papers') ?
 	.footer-inner {
 		max-width: 72rem;
 		margin: 0 auto;
-		padding: 1.75rem 1.25rem 2.5rem;
+		padding: 1.75rem 1.5rem 2.5rem;
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: space-between;

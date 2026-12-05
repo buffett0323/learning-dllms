@@ -13,7 +13,7 @@ readDate: '2026-11-21'
 import Annotation from '../../components/Annotation.astro';
 import SpecDecode from '../../components/SpecDecode.astro';
 
-Every other dLLM in these notes is discrete: noise replaces tokens with `[MASK]` or with random tokens (M02). Sigma is **continuous**: each token is mapped to a point in a 16-dimensional embedding space, Gaussian noise is added there, and DDPM or DDIM samplers denoise it, as for images. M12 covers the idea in general; this note is about the paper.
+Every other dLLM in these notes is discrete: noise replaces tokens with `[MASK]` or with random tokens (M02). Sigma is **continuous**: each token is mapped to a point in a 16-dimensional embedding space, Gaussian noise is added there, and DDPM or DDIM samplers denoise it, as for images. M10 covers the idea in general; this note is about the paper.
 
 The rest is familiar: block-causal attention with blocks of 32 (M08), initialized from an AR checkpoint (M07), an exact KV cache for finished blocks (P03).
 

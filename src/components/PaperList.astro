@@ -4,8 +4,10 @@ import { withBase } from '../consts';
 
 interface Props {
 	papers: CollectionEntry<'papers'>[];
+	/** Title and authors only, without the one-line summary (used on the home page). */
+	compact?: boolean;
 }
-const { papers } = Astro.props;
+const { papers, compact = false } = Astro.props;
 ---
 
 <ol class="papers">
@@ -16,7 +18,7 @@ const { papers } = Astro.props;
 					<span class="y">{p.data.year}</span>
 					<span class="t">{p.data.title}</span>
 					<span class="v">{p.data.venue}</span>
-					<span class="h">{p.data.hook}</span>
+					{!compact && <span class="h">{p.data.hook}</span>}
 					<span class="a">{p.data.authors}</span>
 				</a>
 			</li>

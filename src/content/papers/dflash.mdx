@@ -15,7 +15,7 @@ import SpecDecode from '../../components/SpecDecode.astro';
 
 Speculative decoding speeds up an **AR** model: a cheap drafter guesses several tokens, the target model checks them all in one pass, and the output is exactly what the target would have written alone. DFlash keeps the target AR and changes the drafter: instead of a small AR model that guesses one token per pass, a small **block diffusion** model guesses a whole block of 16 in one pass.
 
-A dLLM is a weak writer on its own (M06, M12). As a drafter it does not need to be good, only often right, because every guess is checked. That is the paper's reframing.
+A dLLM is a weak writer on its own (M06, M10). As a drafter it does not need to be good, only often right, because every guess is checked. That is the paper's reframing.
 
 Three ingredients:
 

@@ -1,19 +1,21 @@
 /* Design tokens. "mask" is the color of an unrevealed token everywhere on the site. */
 :root {
 	--bg: #fbfaf7;
+	--panel: #f4f2ed;
 	--surface: #ffffff;
 	--fg: #1c1b19;
 	--muted: #67625a;
 	--faint: #a39e94;
 	--line: #e6e2d9;
-	--accent: #c2410c;
-	--accent-soft: #fdebe0;
+	--accent: #2a7fc9;
+	--accent-soft: #e2eefa;
 	--mask: #dcd6cb;
 	--mask-hatch: #cbc4b7;
 	--code-bg: #f3f0ea;
 
 	--serif: 'Source Serif 4 Variable', 'Iowan Old Style', Georgia, serif;
 	--mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+	--sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
 	--measure: 44rem;
 	--radius: 10px;
@@ -28,8 +30,9 @@
 		--muted: #a8a298;
 		--faint: #6f6a62;
 		--line: #2e2b27;
-		--accent: #f08a4b;
-		--accent-soft: #3a2518;
+		--panel: #191816;
+		--accent: #6ab4ef;
+		--accent-soft: #15283a;
 		--mask: #3b3834;
 		--mask-hatch: #4a4640;
 		--code-bg: #211f1c;
@@ -43,8 +46,9 @@
 	--muted: #a8a298;
 	--faint: #6f6a62;
 	--line: #2e2b27;
-	--accent: #f08a4b;
-	--accent-soft: #3a2518;
+	--panel: #191816;
+	--accent: #6ab4ef;
+	--accent-soft: #15283a;
 	--mask: #3b3834;
 	--mask-hatch: #4a4640;
 	--code-bg: #211f1c;
@@ -126,7 +130,7 @@ a {
 .prose h3 {
 	line-height: 1.25;
 	letter-spacing: -0.01em;
-	scroll-margin-top: 5rem;
+	scroll-margin-top: 1.5rem;
 }
 .prose h2 {
 	font-size: 1.6rem;

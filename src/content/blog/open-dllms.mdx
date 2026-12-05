@@ -63,7 +63,7 @@ Two limits. The authors fit no scaling law, so "scales like AR" means "the curve
 
 The authors attribute both the gains and the losses mostly to **data**: the mixes differ, and LLaMA3's is not public. To rule out GSM8K leakage, they test on iGSM, a synthetic set of GSM8K-style problems no model has seen, and LLaDA still leads (Appendix B.8). So the table shows that a dLLM can be competitive. It does not show where diffusion itself helps.
 
-**Instruct.** LLaDA falls behind on most tasks (GSM8K −8.9, HumanEval −10.4, MBPP −16.6). That is SFT against SFT + RL, with RL left to later work (M11).
+**Instruct.** LLaDA falls behind on most tasks (GSM8K −8.9, HumanEval −10.4, MBPP −16.6). That is SFT against SFT + RL, with RL left to later work (M13).
 
 ## The reversal curse
 
@@ -151,7 +151,7 @@ DPO, the usual preference method for AR models, compares the log-likelihood of a
 2. **One mask per timestep**: spend the 8 samples on 8 different values of $t$, not 8 masks at one $t$.
 3. **Same samples for both models**: the model and the reference are scored on the same $t$ and the same mask, so most of the noise cancels in their difference. Without this, the variance of the score is about 1000× higher (Table 2: 2183.7 vs. 2.2).
 
-Trained on 350K preference pairs, LLaDA 1.5 improves on LLaDA Instruct everywhere: GSM8K 78.6 → 83.3, HumanEval +3.0, IFEval +4.0, Arena-Hard +4.3. M11 covers RL for dLLMs more generally.
+Trained on 350K preference pairs, LLaDA 1.5 improves on LLaDA Instruct everywhere: GSM8K 78.6 → 83.3, HumanEval +3.0, IFEval +4.0, Arena-Hard +4.3. M13 covers RL for dLLMs more generally.
 
 ### LLaDA 2.0: block diffusion at 100B
 
@@ -171,7 +171,7 @@ Under absorbing noise a committed token is final (M02). With an aggressive thres
 - **Unmask** a position whose top prediction exceeds $\tau_{\text{mask}}$, as before.
 - **Edit** a committed token if the model now prefers a different one with confidence above $\tau_{\text{edit}}$.
 
-Training mixes `[MASK]` noise with random-token noise, so the model learns to spot wrong tokens, not only fill blanks. The two thresholds give two modes: **Speedy**, with a low $\tau_{\text{mask}}$ that drafts fast and relies on editing, and **Quality**, with conservative thresholds. Speedy mode scores below 2.0 but commits many more tokens per step: the 100B model reaches 892 tokens/s on HumanEval+ (quantized). Quality mode scores above 2.0. 2.1 also adds a large-scale RL stage (M11). Editing after commit is the subject of P06.
+Training mixes `[MASK]` noise with random-token noise, so the model learns to spot wrong tokens, not only fill blanks. The two thresholds give two modes: **Speedy**, with a low $\tau_{\text{mask}}$ that drafts fast and relies on editing, and **Quality**, with conservative thresholds. Speedy mode scores below 2.0 but commits many more tokens per step: the 100B model reaches 892 tokens/s on HumanEval+ (quantized). Quality mode scores above 2.0. 2.1 also adds a large-scale RL stage (M13). Editing after commit is the subject of P06.
 
 <Note kind="question">
 	LLaDA beats LLaMA3 Base on math and Chinese, and its own explanation is the data. Has anyone trained an AR model and a dLLM at 8B on the same data, to separate the effect of the objective from the effect of the data?
