@@ -1,0 +1,122 @@
+---
+title: 'DiffusionGemma'
+hook: 'Random tokens, not masks: a canvas that keeps revising itself, and stops once it is sure.'
+description: 'Google DeepMind turned Gemma 4 into a 256-token block diffusion model. How it decodes a canvas, why it uses uniform noise instead of masks, the entropy-bounded sampler and when a canvas counts as done, self-conditioning, why 256 tokens cost only 3.2× one AR token and where that stops paying, and the AR mode it keeps.'
+pubDate: '2026-12-05'
+---
+
+import DGDecode from '../../components/DGDecode.astro';
+import SelfCond from '../../components/SelfCond.astro';
+
+DiffusionGemma (Google DeepMind, July 2026) is Gemma 4 26B A4B, an MoE with 3.8B active parameters, fine-tuned into a block diffusion model. It writes 256 tokens per canvas in about 12 steps, so about 20 tokens per forward. At batch 1 on one H100 that is 1,479 tokens per second, against 303 for Gemma 4 with MTP speculative decoding. The price is quality: it scores below Gemma 4.
+
+It starts from the **post-trained** Gemma 4 (M07), so thinking mode, images and long context come along. Training uses under 10% of Gemma 4's tokens, in two stages:
+
+1. **SFT**: learn to denoise a 256-token canvas given a clean prefix.
+2. **SD·RL**: one online stage that raises reward and cuts the number of denoising steps at once (M11). It takes tokens per forward from about 5 to about 20.
+
+Almost every design choice differs from the masked models of M03–M08. This note goes through them in decoding order.
+
+## One canvas, step by step
+
+<DGDecode caption="One canvas, decoded as in the report's Algorithm 1, with 10 positions instead of 256 and toy entropies; the budget b, the stopping threshold and the temperature schedule are the report's. The question is the one in its Fig. 15. Random tokens in, one bidirectional forward per step, keep the most confident tokens within the entropy budget, re-noise the rest, stop once the canvas is confident and stable, then append it to the KV cache." />
+
+## Encoder and decoder: one model, two masks
+
+The report calls the model an encoder-decoder, but there is one set of weights, run two ways:
+
+- **Encoder**: the model with a **causal** mask, over the prompt and every finished canvas. Its K/V go into the cache.
+- **Decoder**: the same model with a **bidirectional** mask over the current canvas, reading the cache.
+
+A response is canvas after canvas: denoise one, run the encoder over it once to append its K/V, start the next from noise. This is block diffusion (M08) with an exact cache for finished blocks (P03). The history is causal, so appending a canvas never changes earlier K/V. The encode pass costs one forward per canvas, and the report counts it in tokens per forward.
+
+{/* It is the reverse of T5 or BART, which read the input bidirectionally and generate causally. It is also why the weights still run as a plain AR model (below). */}
+
+## Why uniform noise, not masks
+
+M02 explained why every large dLLM uses masks: a `[MASK]` shows where to look, and every visible token is correct, so the loss becomes masked cross-entropy (M03). The price was that an unmasked token is final, unless the sampler adds remasking (M05).
+
+DiffusionGemma takes the other branch of M02's table. Noise replaces a token with a **random vocabulary token**, and a canvas starts as random tokens. So:
+
+- **Every position is always predicted again.** The model never knows for sure which tokens are noise, so at each step it predicts every position, including ones it chose before.
+- **Revision is built in.** A token chosen early changes if the rest of the canvas no longer supports it. In the animation, the answer slot goes from "−1" to "−15" to "−25" as the working to its right appears. A masked model would need a remasking rule to do that.
+
+What it gives up is M02's convenience: the model must **find the wrong tokens** before fixing them. That is harder to learn, which is why masks won at D3PM's scale. A strong AR initialization is what makes that cost affordable here. Finished canvases are frozen, so revision only happens within the current 256 tokens.
+
+## Entropy-bounded denoising
+
+Each step, after one decoder forward:
+
+1. **Score.** Each position gets a predicted distribution, sharpened by a temperature that anneals from 0.8 to 0.4 over the step budget, and its entropy.
+2. **Keep the surest.** Sort positions by entropy, lowest first. Keep the sampled tokens while their entropies add up to at most $b = 0.1$.
+3. **Re-noise the rest.** Every other position gets a fresh random token, so it is looked at from scratch next step.
+
+This is the confidence threshold of parallel decoding (P05), with one budget for the whole canvas instead of one threshold per token: on an easy canvas many tokens fit, on a hard one only a few.
+
+**Converged, then commit.** A canvas is considered converged once its best-guess (argmax) prediction stops changing from one step to the next and its mean per-token entropy falls below a confidence threshold, $0.005$. Or it hits the hard limit, 48 steps. Then the canvas is committed: encoded, appended to the cache, final. Both conditions matter. In the animation, step 3 is already confident on average but the answer slot just changed, so it goes one more step.
+
+{/* On average a canvas stops after about 12 of the 48 steps: fewer for code, more for prose, more for harder problems. This is P07's idea, stopping once the trajectory settles, built into the sampler. */}
+
+The low step count comes from SD·RL. Training lowers the model's entropy, so stopping fires earlier, so training sees shorter trajectories, which trains the model for even fewer steps. That is why the authors keep training after reward plateaus: lower entropy still buys speed.
+
+## Self-conditioning
+
+The canvas alone says little: kept tokens and random ones look alike. So each step also feeds back what the model believed one step ago, as a soft embedding rather than hard tokens:
+
+$$
+z = \mathrm{MLP}\big(\hat p_0 \, E\big)
+$$
+
+$\hat p_0$ is last step's predicted distribution at each position, $E$ the token embedding table. $\hat p_0 E$ is the expected embedding under that distribution: one token's embedding when the model was sure, a blend when it was torn between tokens. A small gated MLP (7.8M) maps it, and the result is **added to the canvas's token embeddings** before the decoder runs:
+
+<SelfCond caption="The self-conditioning path, as in the reference implementation in Hugging Face Transformers. Last step's logits become a soft embedding, go through RMSNorm and a Gemma-style gated MLP, and are added to the embeddings of the current canvas. The decoder's logits are fed back the same way at the next step." />
+
+So the decoder sees both the sampled canvas and how sure it was about each position. A position that was just re-noised to a random token **still carries last step's belief** through $z$; it does not start from nothing.
+
+Three details:
+
+- **Step 1** has no previous logits, so $z = 0$.
+- **Only the decoder** has this path. Encoder passes, over the prompt or when committing a canvas, see plain token embeddings.
+- **In the released fine-tuning recipe**, half the examples get a previous prediction and half get $z = 0$, so the model works with and without it.
+
+It is not free at serving time: every step needs a softmax over the **262k**-token vocabulary at all 256 positions, plus the product with $E$. That is most of why sampling takes 3.06 ms per step against 0.56 ms for AR (below).
+
+## Why 256 tokens cost only 3.2× one token
+
+A decoder step reads 256 tokens; an AR step reads one. Yet on an H100 at batch 1 the step is only **3.2× slower**, because a batch-1 step is **memory-bound**: most of the time goes to loading weights, and extra tokens use compute that was idle. The 3.2× comes from three places:
+
+| | DiffusionGemma vs AR step | Why |
+|---|---|---|
+| MoE | 4.3× | one AR token wakes 8 experts per layer; a canvas wakes about 84, so far more expert weights are loaded (M09) |
+| Sampling | 3.06 ms vs 0.56 ms | self-conditioning and a full softmax at every position |
+| Attention | 4× | bidirectional over the canvas, no fast one-token decode kernel |
+
+Then tokens per second is tokens per forward over step time: $19.74 / 13.56\text{ ms} \approx 1{,}456$.
+
+The MoE row is the same cost a speculative-decoding target pays when it verifies many drafts (S01): more tokens per forward wake more experts.
+
+**Under load, AR wins again.** All of this spends compute that is idle at batch 1. With more requests, the GPU becomes compute-bound, and DiffusionGemma's extra compute per token counts. The report's measurement: it beats Gemma 4 with MTP in both per-user and total throughput up to about **32 concurrent requests**; beyond that, AR wins. The authors say batch sizes above 1 are not tuned yet. Same story as S07, from the other side.
+
+Read the speed with one more caution. After SD·RL, answers are about 2× shorter than after SFT. Tokens per second does not depend on length, but time to answer does: the "under 5% of Gemma 4's forward passes" partly comes from writing less.
+
+## The AR mode still inside
+
+Since the weights are Gemma 4's architecture, they still load into the plain AR model and decode left to right with a causal mask. That AR mode scores **between** diffusion mode and the original Gemma 4. In thinking mode:
+
+| | AIME 2026 | GPQA-Diamond | LiveCodeBench | Tokens/s |
+|---|---|---|---|---|
+| DiffusionGemma, diffusion mode | 69.1 | 73.2 | 69.1 | 1,479 |
+| DiffusionGemma, AR mode | 84.2 | 79.8 | 71.4 | 204 |
+| Gemma 4, with MTP | 88.3 | 82.3 | 77.1 | 303 |
+
+So one checkpoint can serve fast (diffusion) or more accurately (AR), routed by request. The third option is self-speculation (S06): draft a block in diffusion mode, check it in AR mode, and get exactly the AR mode's quality at a speed in between. The report calls that "a configuration that DiffusionGemma also supports", but does not measure it.
+
+The fair reading of the headline: diffusion mode is a different, faster and less accurate model than Gemma 4, not a faster sampler for it. Among open dLLMs it is ahead on most benchmarks, at about 4× the tokens per second of LLaDA 2.1 Flash 100B (on different hardware).
+
+## References
+
+1. DiffusionGemma Team. *DiffusionGemma Technical Report*. Google DeepMind, 2026. [arXiv](https://arxiv.org/abs/2608.00146)
+2. Austin et al. *Structured Denoising Diffusion Models in Discrete State-Spaces* (D3PM). NeurIPS 2021.
+3. Ben-Hamu et al. *Accelerated Sampling from Masked Diffusion Models via Entropy Bounded Unmasking*. NeurIPS 2026.
+4. Chen, Zhang, Hinton. *Analog Bits: Generating Discrete Data using Diffusion Models with Self-Conditioning*. ICLR 2023.
+5. Liu, Dong et al. *TiDAR: Think in Diffusion, Talk in Autoregression*. MLSys 2026. [arXiv](https://arxiv.org/abs/2511.08923)

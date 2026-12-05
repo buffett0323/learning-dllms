@@ -1,0 +1,473 @@
+---
+// How DiffusionGemma decodes one canvas (M13), after Algorithm 1, with a toy canvas of 10 tokens (the real
+// one has 256). The prompt is the paper's Fig. 15 arithmetic question; the answer is written first.
+//   - The context is encoded causally into a KV cache. The canvas starts as uniformly random tokens.
+//   - Each step: one bidirectional forward over the canvas (reading the cache, plus self-conditioning from the last
+//     step) gives a prediction and an entropy per position. Sort by entropy; keep the lowest-entropy samples while
+//     their entropies sum to at most b = 0.1; replace every other position with a fresh random token.
+//   - Stop when the mean entropy is below 0.005 and the argmax canvas did not change since the last step.
+//   - Then one causal forward appends the canvas to the KV cache, and the next canvas starts from noise.
+// Every position is predicted again at every step, so a kept token can still change ("−1" → "−15" → "−25").
+// Toy entropies; the thresholds and the temperature schedule are the paper's.
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+---
+
+<figure class="dg" data-dg>
+	<div class="dg-controls">
+		<button class="btn primary" type="button" data-act="play">Play</button>
+		<button class="btn icon" type="button" data-act="prev" aria-label="Back">‹</button>
+		<button class="btn icon" type="button" data-act="next" aria-label="Forward">›</button>
+		<span class="dg-step" data-stepno></span>
+	</div>
+
+	<div class="dg-cache">
+		<span class="k">KV cache</span>
+		<span data-cache></span>
+	</div>
+
+	<div class="dg-info" data-info></div>
+
+	<div class="dg-rows">
+		<p class="dg-lab" data-lab-in></p>
+		<div class="dg-row" data-in></div>
+		<p class="dg-lab" data-lab-pred></p>
+		<div class="dg-row" data-pred></div>
+		<p class="dg-lab" data-lab-next></p>
+		<div class="dg-row" data-next></div>
+	</div>
+
+	<p class="dg-note" data-note aria-live="polite"></p>
+
+	<p class="dg-legend" aria-hidden="true">
+		<span><i class="sw noise"></i>random token (noise)</span>
+		<span><i class="sw pred"></i>prediction, bar = entropy</span>
+		<span><i class="sw keep"></i>kept this step</span>
+		<span><i class="sw chg"></i>changed since last step</span>
+	</p>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+	const C = 10;
+	const B = 0.1; // entropy budget per step
+	const E_STOP = 0.005;
+	const N = 48;
+	const START = ['fox', 'Paris', 'kg', '#', 'sun', 'walk', '3.2', 'only', 'red', 'if'];
+	// Per step: the model's argmax and entropy at each position (toy numbers).
+	const STEPS = [
+		{
+			pred: ['−1', '.', '7×8', '=', '56', ',', '56−81', '=', '−25', '.'],
+			ent: [0.02, 0.01, 0.3, 0.03, 0.5, 0.03, 0.9, 0.05, 1.1, 0.04],
+			noise: ['dog', '', 'kg', '', 'blue', '', 'map', 'so', 'tea', 'up'],
+		},
+		{
+			pred: ['−15', '.', '7×8', '=', '56', ',', '56−81', '=', '−25', '.'],
+			ent: [0.04, 0.005, 0.01, 0.005, 0.02, 0.005, 0.3, 0.02, 0.4, 0.01],
+			noise: ['own', '', '', '', '', '', 'nine', '', 'yes', ''],
+		},
+		{
+			pred: ['−25', '.', '7×8', '=', '56', ',', '56−81', '=', '−25', '.'],
+			ent: [0.01, 0.002, 0.002, 0.002, 0.002, 0.002, 0.01, 0.002, 0.01, 0.002],
+			noise: Array(C).fill(''),
+		},
+		{
+			pred: ['−25', '.', '7×8', '=', '56', ',', '56−81', '=', '−25', '.'],
+			ent: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001],
+			noise: Array(C).fill(''),
+		},
+	];
+	const tau = (n: number) => {
+		const t = 1 - (n - 1) / N;
+		return (0.8 - 0.4) * t + 0.4;
+	};
+	// Entropy-bounded selection: lowest entropy first, while the running sum stays within B.
+	function select(ent: number[]) {
+		const order = ent.map((e, i) => [e, i] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+		const keep = new Set<number>();
+		let sum = 0;
+		for (const [e, i] of order) {
+			if (keep.size > 0 && sum + e > B) break;
+			sum += e;
+			keep.add(i);
+		}
+		return { keep, sum };
+	}
+	// Inputs to each step: step 0 reads START; step k reads what step k-1 kept, noise elsewhere.
+	const INPUTS: string[][] = [START];
+	const SEL = STEPS.map((s) => select(s.ent));
+	for (let k = 0; k < STEPS.length - 1; k++) {
+		INPUTS.push(STEPS[k].pred.map((p, i) => (SEL[k].keep.has(i) ? p : STEPS[k].noise[i])));
+	}
+	const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+	const LAST_STEP = STEPS.length - 1;
+
+	// Frames: 0 = start; then (forward, select) per step, the last step has forward + stop; then encode.
+	type Frame = { kind: 'start' } | { kind: 'fwd' | 'sel'; k: number } | { kind: 'stop'; k: number } | { kind: 'enc' };
+	const FRAMES: Frame[] = [{ kind: 'start' }];
+	for (let k = 0; k < STEPS.length; k++) {
+		if (k < LAST_STEP) FRAMES.push({ kind: 'fwd', k }, { kind: 'sel', k });
+		else FRAMES.push({ kind: 'stop', k });
+	}
+	FRAMES.push({ kind: 'enc' });
+	const LAST = FRAMES.length - 1;
+
+	const f2 = (x: number) => (x < 0.01 ? x.toFixed(3) : x.toFixed(2));
+	const f3 = (x: number) => x.toFixed(3);
+	function note(fr: Frame): string {
+		if (fr.kind === 'start')
+			return 'Prompt: “Solve 7 × 8 − 9², answer first.” One causal forward encodes it into the KV cache. The canvas, 10 positions here and 256 in the real model, starts as uniformly random tokens: not masks, real words that mean nothing yet.';
+		if (fr.kind === 'enc')
+			return `Done after ${STEPS.length} denoising forwards. One more causal forward encodes the canvas and appends its K/V to the cache, and the next canvas starts again from random tokens. ${C} tokens for ${STEPS.length + 1} forwards here; the real model averages about 12 steps for 256 tokens, about 20 tokens per forward.`;
+		const k = fr.k;
+		const s = STEPS[k];
+		const sel = SEL[k];
+		if (fr.kind === 'fwd') {
+			const extra =
+				k === 0
+					? ' The answer slot is confident and wrong: “−1”, the same early guess an AR model makes (Fig. 15).'
+					: k === 1
+						? ' Every position is predicted again, kept or not. The answer slot was kept as “−1” last step, and now it says “−15”, less sure: the rest of the canvas is taking shape.'
+						: '';
+			return `Step ${k + 1}: one forward over the whole canvas, bidirectional, reading the KV cache and the self-conditioning signal from the last step. Each position gets a prediction and an entropy (temperature τ = ${tau(k + 1).toFixed(2)}).${extra}`;
+		}
+		if (fr.kind === 'sel') {
+			const n = C - sel.keep.size;
+			if (n === 0)
+				return `All ${C} fit in the budget (sum ${f3(sel.sum)}), so nothing is re-noised. The mean entropy is already below 0.005, but the answer slot changed since the last step (“−15” → “−25”), so the canvas is not done yet.`;
+			return `Sort by entropy and keep the lowest while the sum stays within b = 0.1: ${sel.keep.size} kept, sum ${f3(sel.sum)}. The other ${n} positions get fresh random tokens, so they are looked at again from scratch next step.`;
+		}
+		// stop
+		const m = mean(s.ent);
+		return `Step ${k + 1}: the argmax canvas is the same as last step, and the mean entropy is ${f3(m)} < ${E_STOP}. Adaptive stopping: return the canvas, ${STEPS.length} steps instead of the 48 allowed. The answer slot settled on “−25” once the working to its right was written.`;
+	}
+
+	document.querySelectorAll<HTMLElement>('[data-dg]').forEach((fig) => {
+		const $ = (s: string) => fig.querySelector<HTMLElement>(s)!;
+		const cache = $('[data-cache]');
+		const info = $('[data-info]');
+		const rowIn = $('[data-in]');
+		const rowPred = $('[data-pred]');
+		const rowNext = $('[data-next]');
+		const labIn = $('[data-lab-in]');
+		const labPred = $('[data-lab-pred]');
+		const labNext = $('[data-lab-next]');
+		const noteEl = $('[data-note]');
+		const stepno = $('[data-stepno]');
+		const playBtn = $('[data-act="play"]') as HTMLButtonElement;
+		let f = 0;
+		let timer = 0;
+
+		const cell = (cls: string, html: string, delay = 0) =>
+			`<span class="cell ${cls}" style="--d:${delay}ms">${html}</span>`;
+		const blanks = () => Array(C).fill(cell('blank', '')).join('');
+
+		function render() {
+			const fr = FRAMES[f];
+			const done = fr.kind === 'enc';
+			cache.innerHTML =
+				`<span class="chip">prompt</span>` + (done ? `<span class="chip new">canvas 1 · ${C} tokens</span>` : '');
+
+			if (fr.kind === 'start' || fr.kind === 'enc') {
+				const toks = fr.kind === 'start' ? START : ['zip', 'oak', 'nor', 'ten', 'map', 'ox', 'lid', 'ink', 'pit', 'aim'];
+				labIn.textContent = fr.kind === 'start' ? 'canvas at t = 1: uniformly random tokens' : 'canvas 2 at t = 1: random again';
+				rowIn.innerHTML = toks.map((t, i) => cell('noise pop', t, 30 * i)).join('');
+				labPred.innerHTML = fr.kind === 'enc' ? 'canvas 1, final' : '&nbsp;';
+				rowPred.innerHTML = fr.kind === 'enc' ? STEPS[LAST_STEP].pred.map((t) => cell('keep', t)).join('') : blanks();
+				labNext.innerHTML = '&nbsp;';
+				rowNext.innerHTML = blanks();
+				info.innerHTML =
+					fr.kind === 'start'
+						? `<span>max steps <b>48</b></span><span>budget b <b>0.1</b></span><span>stop when mean entropy &lt; <b>0.005</b> and argmax unchanged</span>`
+						: `<span>denoising forwards <b>${STEPS.length}</b></span><span>+ 1 encode forward</span>`;
+			} else {
+				const k = fr.k;
+				const s = STEPS[k];
+				const sel = SEL[k];
+				const prev = k > 0 ? STEPS[k - 1].pred : null;
+				labIn.textContent = `step ${k + 1} input: x_t`;
+				rowIn.innerHTML = INPUTS[k]
+					.map((t, i) => {
+						const kept = k > 0 && SEL[k - 1].keep.has(i);
+						return cell(kept ? 'keep' : 'noise', t);
+					})
+					.join('');
+				labPred.textContent = 'prediction (argmax) and entropy';
+				rowPred.innerHTML = s.pred
+					.map((t, i) => {
+						const chg = prev && prev[i] !== t;
+						const w = Math.min(100, (s.ent[i] / 0.5) * 100);
+						const kept = fr.kind === 'sel' && sel.keep.has(i);
+						const cls = `pred ${kept ? 'keep' : ''} ${chg ? 'chg' : ''} ${fr.kind !== 'sel' ? 'pop' : ''}`;
+						return cell(cls, `<span class="t">${t}</span><i class="bar" style="width:${Math.max(4, w)}%"></i><small>${f2(s.ent[i])}</small>`, fr.kind !== 'sel' ? 40 * i : 0);
+					})
+					.join('');
+				if (fr.kind === 'sel') {
+					labNext.textContent = 'next input: kept tokens, random elsewhere';
+					rowNext.innerHTML = s.pred.map((p, i) => (sel.keep.has(i) ? cell('keep', p) : cell('noise pop', s.noise[i], 40 * i))).join('');
+				} else if (fr.kind === 'stop') {
+					labNext.textContent = 'stop: return the argmax canvas';
+					rowNext.innerHTML = s.pred.map((p) => cell('keep', p)).join('');
+				} else {
+					labNext.innerHTML = '&nbsp;';
+					rowNext.innerHTML = blanks();
+				}
+				const m = mean(s.ent);
+				info.innerHTML =
+					`<span>step <b>${k + 1}</b> / 48</span><span>τ <b>${tau(k + 1).toFixed(2)}</b></span>` +
+					`<span>mean entropy <b>${f3(m)}</b></span>` +
+					(fr.kind === 'sel' ? `<span>kept <b>${sel.keep.size}</b>, Σ entropy <b>${f3(sel.sum)}</b> ≤ 0.1</span>` : '') +
+					(k > 0 ? `<span>self-conditioning: step ${k}'s beliefs fed back</span>` : '');
+			}
+
+			noteEl.textContent = note(fr);
+			stepno.textContent = `${f + 1} / ${FRAMES.length}`;
+			playBtn.textContent = timer ? 'Pause' : f === LAST ? 'Replay' : 'Play';
+		}
+
+		function stop() {
+			window.clearInterval(timer);
+			timer = 0;
+		}
+		function go(n: number) {
+			f = Math.max(0, Math.min(LAST, n));
+			render();
+		}
+		playBtn.addEventListener('click', () => {
+			if (timer) {
+				stop();
+				render();
+				return;
+			}
+			if (f === LAST) f = 0;
+			timer = window.setInterval(() => {
+				if (f >= LAST) {
+					stop();
+					render();
+					return;
+				}
+				go(f + 1);
+			}, 3400);
+			render();
+		});
+		$('[data-act="prev"]').addEventListener('click', () => {
+			stop();
+			go(f - 1);
+		});
+		$('[data-act="next"]').addEventListener('click', () => {
+			stop();
+			go(f + 1);
+		});
+		render();
+	});
+</script>
+
+<style>
+	.dg {
+		--c-keep: #2f7d4f;
+		--c-pred: #2f6fb3;
+		--c-chg: #c2410c;
+		margin: 2rem 0;
+		padding: 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .dg {
+		--c-keep: #4fb07a;
+		--c-pred: #4f8fd6;
+		--c-chg: #e06a2c;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .dg {
+			--c-keep: #4fb07a;
+			--c-pred: #4f8fd6;
+			--c-chg: #e06a2c;
+		}
+	}
+	.dg-controls {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.dg-step {
+		margin-left: auto;
+		font-family: var(--mono);
+		font-size: 0.7rem;
+		color: var(--muted);
+	}
+	.dg-cache {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-top: 1rem;
+		font-family: var(--mono);
+		font-size: 0.72rem;
+	}
+	.dg-cache .k {
+		margin-right: 0.4rem;
+		font-size: 0.65rem;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--faint);
+	}
+	.dg-cache [data-cache] {
+		display: flex;
+		gap: 6px;
+	}
+	.dg-cache :global(.chip) {
+		padding: 0.25rem 0.6rem;
+		border: 1.5px solid var(--line);
+		border-radius: 5px;
+		background: var(--code-bg);
+	}
+	.dg-cache :global(.chip.new) {
+		border-color: var(--c-keep);
+		color: var(--c-keep);
+		font-weight: 600;
+	}
+	.dg-info {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem 1.1rem;
+		margin-top: 0.7rem;
+		font-family: var(--mono);
+		font-size: 0.65rem;
+		color: var(--muted);
+	}
+	.dg-info :global(b) {
+		color: var(--fg);
+	}
+	.dg-lab {
+		margin: 0.9rem 0 0.35rem;
+		font-family: var(--mono);
+		font-size: 0.65rem;
+		color: var(--muted);
+	}
+	.dg-row {
+		display: grid;
+		grid-template-columns: repeat(10, minmax(0, 1fr));
+		gap: 4px;
+	}
+	.dg-rows :global(.cell) {
+		position: relative;
+		display: grid;
+		place-items: center;
+		align-content: center;
+		min-height: 2.3rem;
+		padding: 0.15rem;
+		border: 1.5px solid transparent;
+		border-radius: 5px;
+		font-family: var(--mono);
+		font-size: 0.66rem;
+		text-align: center;
+		line-height: 1.15;
+		overflow-wrap: anywhere;
+		transition: background 0.3s, border-color 0.3s;
+	}
+	.dg-rows :global(.cell.pop) {
+		animation: dg-pop 0.45s both;
+		animation-delay: var(--d);
+	}
+	@keyframes dg-pop {
+		from {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+	.dg-rows :global(.cell.blank) {
+		border: 1.5px dashed var(--line);
+	}
+	.dg-rows :global(.cell.noise),
+	.sw.noise {
+		background: repeating-linear-gradient(45deg, var(--code-bg) 0 3px, var(--surface) 3px 6px);
+		border-color: var(--line);
+		color: var(--faint);
+		font-style: italic;
+	}
+	.dg-rows :global(.cell.pred),
+	.sw.pred {
+		background: color-mix(in srgb, var(--c-pred) 9%, var(--surface));
+		border: 1.5px dashed var(--c-pred);
+	}
+	.dg-rows :global(.cell.keep),
+	.sw.keep {
+		background: color-mix(in srgb, var(--c-keep) 16%, var(--surface));
+		border: 1.5px solid var(--c-keep);
+		font-weight: 600;
+	}
+	.dg-rows :global(.cell.chg) {
+		box-shadow: inset 0 0 0 2px var(--c-chg);
+	}
+	.sw.chg {
+		background: var(--surface);
+		border: 2px solid var(--c-chg);
+	}
+	.dg-rows :global(.cell .bar) {
+		display: block;
+		height: 3px;
+		margin-top: 3px;
+		border-radius: 2px;
+		background: var(--c-chg);
+		opacity: 0.7;
+		justify-self: start;
+	}
+	.dg-rows :global(.cell small) {
+		font-size: 0.52rem;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.dg-note {
+		margin: 0.9rem 0 0;
+		min-height: 5.2rem;
+		padding: 0.7rem 0.9rem;
+		border-left: 3px solid var(--accent);
+		background: var(--code-bg);
+		font-size: 0.9rem;
+		line-height: 1.5;
+	}
+	.dg-legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem 1rem;
+		margin: 0.8rem 0 0;
+		font-family: var(--mono);
+		font-size: 0.62rem;
+		color: var(--muted);
+	}
+	.dg-legend > span {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	.sw {
+		display: inline-block;
+		width: 0.85rem;
+		height: 0.85rem;
+		border-radius: 2px;
+	}
+	figcaption {
+		margin-top: 0.8rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.dg {
+			padding: 1rem;
+		}
+		.dg-row {
+			grid-template-columns: repeat(5, minmax(0, 1fr));
+		}
+		.dg-rows :global(.cell) {
+			font-size: 0.6rem;
+		}
+	}
+</style>

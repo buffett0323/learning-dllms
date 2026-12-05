@@ -1,0 +1,176 @@
+---
+// DiffusionGemma's self-conditioning path (M13), as in the Hugging Face reference implementation
+// (DiffusionGemmaSelfConditioning): last step's logits -> softmax -> times the embedding table = a soft embedding
+// per position; RMSNorm and a Gemma-style gated MLP; added to the canvas token embeddings, then RMSNorm; into the
+// bidirectional decoder. Step 1 has no previous logits, so the signal is zero. Only the decoder has this module.
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+const L = 190; // left column centre
+const R = 570; // right column centre
+const W = 220; // box width
+---
+
+<figure class="sc">
+	<svg viewBox="0 0 760 430" role="img" aria-label="Self-conditioning: last step's predicted distribution becomes a soft embedding, goes through a small gated MLP, and is added to the canvas embeddings before the decoder.">
+		<defs>
+			<marker id="sc-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+				<path d="M0,0 L8,4 L0,8 z" class="ink" />
+			</marker>
+			<marker id="sc-p" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+				<path d="M0,0 L8,4 L0,8 z" class="pf" />
+			</marker>
+		</defs>
+
+		<!-- left: last step's beliefs -->
+		<rect x={L - W / 2} y="24" width={W} height="48" rx="8" class="box p" />
+		<text x={L} y="44" text-anchor="middle" class="t b p">last step's logits</text>
+		<text x={L} y="62" text-anchor="middle" class="t s">[256, 262k] → softmax → p̂</text>
+		<path d={`M${L},72 L${L},100`} class="e p" marker-end="url(#sc-p)" />
+
+		<rect x={L - W / 2} y="104" width={W} height="48" rx="8" class="box p" />
+		<text x={L} y="124" text-anchor="middle" class="t b p">soft embedding  p̂ · E</text>
+		<text x={L} y="142" text-anchor="middle" class="t s">[256, d] expected embedding</text>
+		<path d={`M${L},152 L${L},180`} class="e p" marker-end="url(#sc-p)" />
+
+		<rect x={L - W / 2} y="184" width={W} height="62" rx="8" class="box p" />
+		<text x={L} y="206" text-anchor="middle" class="t b p">self-conditioning MLP</text>
+		<text x={L} y="223" text-anchor="middle" class="t s">RMSNorm → gated MLP</text>
+		<text x={L} y="238" text-anchor="middle" class="t s">(gate · up → down), 7.8M params</text>
+
+		<!-- right: the canvas itself -->
+		<rect x={R - W / 2} y="24" width={W} height="48" rx="8" class="box b2" />
+		<text x={R} y="44" text-anchor="middle" class="t b bl">canvas x_t</text>
+		<text x={R} y="62" text-anchor="middle" class="t s">[256] kept + random tokens</text>
+		<path d={`M${R},72 L${R},100`} class="e" marker-end="url(#sc-a)" />
+
+		<rect x={R - W / 2} y="104" width={W} height="48" rx="8" class="box b2" />
+		<text x={R} y="124" text-anchor="middle" class="t b bl">token embeddings</text>
+		<text x={R} y="142" text-anchor="middle" class="t s">[256, d]</text>
+		<path d={`M${R},152 L${R},199`} class="e" marker-end="url(#sc-a)" />
+
+		<!-- add -->
+		<path d={`M${L + W / 2},215 L${R - 20},215`} class="e p" marker-end="url(#sc-p)" />
+		<circle cx={R} cy="215" r="15" class="plus" />
+		<text x={R} y="220" text-anchor="middle" class="t b">+</text>
+		<text x={R + 24} y="220" class="t s">then RMSNorm</text>
+		<path d={`M${R},230 L${R},266`} class="e" marker-end="url(#sc-a)" />
+
+		<!-- decoder -->
+		<rect x={R - W / 2 - 20} y="270" width={W + 40} height="56" rx="8" class="box dec" />
+		<text x={R} y="293" text-anchor="middle" class="t b">decoder forward</text>
+		<text x={R} y="312" text-anchor="middle" class="t s">same weights · bidirectional · KV cache</text>
+		<path d={`M${R},326 L${R},350`} class="e" marker-end="url(#sc-a)" />
+
+		<rect x={R - W / 2} y="354" width={W} height="40" rx="8" class="box p" />
+		<text x={R} y="379" text-anchor="middle" class="t b p">this step's logits</text>
+
+		<!-- loop back -->
+		<path d={`M${R - W / 2},374 L40,374 L40,48 L${L - W / 2 - 4},48`} class="e p dash" marker-end="url(#sc-p)" />
+		<text x="50" y="398" class="t s p">fed back at the next step</text>
+
+		<text x={L - W / 2} y="290" class="t s">Step 1: no previous logits, signal = 0.</text>
+		<text x={L - W / 2} y="306" class="t s">Encoder passes (prompt, committing a</text>
+		<text x={L - W / 2} y="322" class="t s">canvas) have no self-conditioning.</text>
+	</svg>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+	.sc {
+		--c-p: #7c4dbd;
+		--c-b: #2f6fb3;
+		margin: 2rem 0;
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .sc {
+		--c-p: #a98be0;
+		--c-b: #4f8fd6;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .sc {
+			--c-p: #a98be0;
+			--c-b: #4f8fd6;
+		}
+	}
+	svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		font-family: var(--mono);
+	}
+	.t {
+		font-size: 12px;
+		fill: var(--fg);
+	}
+	.t.s {
+		font-size: 10px;
+		fill: var(--muted);
+	}
+	.t.b {
+		font-weight: 600;
+	}
+	.t.p {
+		fill: var(--c-p);
+	}
+	.t.bl {
+		fill: var(--c-b);
+	}
+	.box {
+		stroke-width: 1.6;
+	}
+	.box.p {
+		fill: color-mix(in srgb, var(--c-p) 10%, var(--surface));
+		stroke: var(--c-p);
+	}
+	.box.b2 {
+		fill: color-mix(in srgb, var(--c-b) 10%, var(--surface));
+		stroke: var(--c-b);
+	}
+	.box.dec {
+		fill: var(--code-bg);
+		stroke: var(--fg);
+		stroke-opacity: 0.45;
+	}
+	.plus {
+		fill: var(--surface);
+		stroke: var(--fg);
+		stroke-opacity: 0.6;
+		stroke-width: 1.5;
+	}
+	.e {
+		fill: none;
+		stroke: var(--fg);
+		stroke-opacity: 0.6;
+		stroke-width: 1.5;
+	}
+	.e.p {
+		stroke: var(--c-p);
+		stroke-opacity: 1;
+	}
+	.e.dash {
+		stroke-dasharray: 5 4;
+	}
+	.ink {
+		fill: var(--fg);
+		fill-opacity: 0.6;
+	}
+	.pf {
+		fill: var(--c-p);
+	}
+	figcaption {
+		margin-top: 0.6rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.sc {
+			padding: 0.75rem;
+		}
+	}
+</style>

@@ -22,33 +22,34 @@ export const tracks: Track[] = [
 			{
 				title: 'Foundations',
 				notes: [
-					{ slug: 'why-diffusion', title: 'Why not left to right?', hook: 'Autoregression commits one token at a time. What if we did not?' },
-					{ slug: 'discrete-diffusion', title: 'Diffusion on discrete tokens', hook: 'There is no Gaussian noise for a vocabulary.' },
-					{ slug: 'masked-diffusion', title: 'Masked diffusion models', hook: 'One kind of noise: [MASK]. One loss: a weighted cross-entropy.' },
-					{ slug: 'prompting', title: 'Where the prompt goes', hook: 'Only the answer starts as noise.' },
+					{ slug: 'why-diffusion', title: 'Why diffusion?', hook: 'Autoregression commits one token at a time. What if we did not?' },
+					{ slug: 'discrete-diffusion', title: 'Discrete diffusion', hook: 'There is no Gaussian noise for a vocabulary.' },
+					{ slug: 'masked-diffusion', title: 'Masked diffusion', hook: 'One kind of noise: [MASK]. One loss: a weighted cross-entropy.' },
+					{ slug: 'prompting', title: 'Prompt conditioning', hook: 'Only the answer starts as noise.' },
 					{ slug: 'sampling', title: 'Sampling and remasking', hook: 'Which blanks do we fill, and when do we change our mind?' },
 				],
 			},
 			{
 				title: 'Scaling up',
 				notes: [
-					{ slug: 'open-dllms', title: 'LLaDA, Dream, and what came next', hook: 'Does masked diffusion scale like autoregression? Two open answers, and the versions that followed.' },
-					{ slug: 'ar-to-diffusion', title: 'Starting from an AR checkpoint', hook: 'Dream and DiffuLLaMA: reuse the weights, change the objective.' },
+					{ slug: 'open-dllms', title: 'LLaDA and Dream', hook: 'Does masked diffusion scale like autoregression? Two open answers, and the versions that followed.' },
+					{ slug: 'ar-to-diffusion', title: 'From AR checkpoints', hook: 'Dream and DiffuLLaMA: reuse the weights, change the objective.' },
 					{ slug: 'block-diffusion', title: 'Block diffusion', hook: 'Autoregressive across blocks, diffusion within them.' },
-					{ slug: 'moe-dllm', title: 'Mixture-of-Experts dLLMs', hook: 'Sparse experts, dense blocks: every token in the block wakes up its own experts.' },
+					{ slug: 'moe-dllm', title: 'MoE dLLMs', hook: 'Sparse experts, dense blocks: every token in the block wakes up its own experts.' },
 				],
 			},
 			{
 				title: 'Steering',
 				notes: [
 					{ slug: 'constrained-decoding', title: 'Constrained decoding', hook: 'Grammars, when the order is not left to right.' },
-					{ slug: 'rl', title: 'Reinforcement learning for dLLMs', hook: 'Policy gradients without a tractable likelihood.' },
+					{ slug: 'rl', title: 'RL for dLLMs', hook: 'Policy gradients without a tractable likelihood.' },
 				],
 			},
 			{
 				title: 'Beyond masks',
 				notes: [
-					{ slug: 'continuous-diffusion', title: 'Continuous diffusion on embeddings', hook: 'Gaussian noise for a vocabulary after all: put the tokens in a small space first.' },
+					{ slug: 'continuous-diffusion', title: 'Continuous diffusion', hook: 'Gaussian noise for a vocabulary after all: put the tokens in a small space first.' },
+					{ slug: 'diffusiongemma', title: 'DiffusionGemma', hook: 'Random tokens, not masks: a canvas that keeps revising itself, and stops once it is sure.' },
 				],
 			},
 		],
@@ -63,10 +64,10 @@ export const tracks: Track[] = [
 			{
 				title: 'Caching mechanisms',
 				notes: [
-					{ slug: 'kv-cache', title: 'Caching without causality', hook: 'Bidirectional attention breaks the KV cache. Mostly.' },
-					{ slug: 'sparse-kv', title: 'Keeping fewer tokens', hook: 'Most keys get almost no attention. Which ones can each head drop?' },
-					{ slug: 'block-cache', title: 'An exact cache again', hook: 'Make attention causal between blocks, and the KV cache stops being an approximation.' },
-					{ slug: 'suffix-window', title: 'Trimming the masked suffix', hook: 'Hundreds of trailing masks, and the model barely looks past the first few.' },
+					{ slug: 'kv-cache', title: 'Approximate KV cache', hook: 'Bidirectional attention breaks the KV cache. Mostly.' },
+					{ slug: 'sparse-kv', title: 'Sparse KV', hook: 'Most keys get almost no attention. Which ones can each head drop?' },
+					{ slug: 'block-cache', title: 'Block-causal cache', hook: 'Make attention causal between blocks, and the KV cache stops being an approximation.' },
+					{ slug: 'suffix-window', title: 'Suffix trimming', hook: 'Hundreds of trailing masks, and the model barely looks past the first few.' },
 				],
 			},
 			{
@@ -74,21 +75,21 @@ export const tracks: Track[] = [
 				notes: [
 					{ slug: 'parallel-decoding', title: 'Parallel decoding', hook: 'How many tokens can we commit in one step?' },
 					{ slug: 'draft-verify', title: 'Draft, verify, remask', hook: 'Commit aggressively, then let bidirectional context take the wrong ones back.' },
-					{ slug: 'trajectory', title: 'Reading the denoising trajectory', hook: 'The answer often settles long before the last step. Stop there, or let the steps vote.' },
+					{ slug: 'trajectory', title: 'Denoising trajectories', hook: 'The answer often settles long before the last step. Stop there, or let the steps vote.' },
 				],
 			},
 			{
 				title: 'Serving many requests',
 				notes: [
-					{ slug: 'batching', title: 'Batching denoising steps', hook: 'Every request is at a different noise level. Can they share a step?' },
+					{ slug: 'batching', title: 'Batching', hook: 'Every request is at a different noise level. Can they share a step?' },
 				],
 			},
 			{
 				title: 'Serving engines',
 				notes: [
-					{ slug: 'ar-engines', title: 'dLLMs in vLLM and SGLang', hook: 'Scheduler, KV cache, sampler: what carries over from an AR engine, what bends, and what is new.' },
-					{ slug: 'dllm-engines', title: 'Engines built for dLLMs', hook: 'dInfer, dLLM-Serve, Flash-dLLM: what they do that general engines do not, yet.' },
-					{ slug: 'attention-kernels', title: 'Attention masks in the kernel', hook: 'Causal for some requests, bidirectional for others, in the same batch.' },
+					{ slug: 'ar-engines', title: 'vLLM and SGLang', hook: 'Scheduler, KV cache, sampler: what carries over from an AR engine, what bends, and what is new.' },
+					{ slug: 'dllm-engines', title: 'dLLM engines', hook: 'dInfer, dLLM-Serve, Flash-dLLM: what they do that general engines do not, yet.' },
+					{ slug: 'attention-kernels', title: 'Attention kernels', hook: 'Causal for some requests, bidirectional for others, in the same batch.' },
 				],
 			},
 		],
@@ -108,11 +109,11 @@ export const tracks: Track[] = [
 			{
 				title: 'Drafters',
 				notes: [
-					{ slug: 'ar-drafters', title: 'AR drafters: from a small model to EAGLE-3', hook: 'Draft from the target\'s own features, one token per pass.' },
-					{ slug: 'diffusion-drafters', title: 'Diffusion drafters: DFlash 1 and 2', hook: 'A whole block in one pass. Then make the block hold together.' },
+					{ slug: 'ar-drafters', title: 'EAGLE-3', hook: 'Draft from the target\'s own features, one token per pass.' },
+					{ slug: 'diffusion-drafters', title: 'DFlash', hook: 'A whole block in one pass. Then make the block hold together.' },
 					{ slug: 'dspark', title: 'DSpark', hook: 'Between left to right and all at once, and verify only what is likely to pass.' },
 					{ slug: 'draft-trees', title: 'Draft trees', hook: 'Check several guesses at once, in one pass, with a tree mask.' },
-					{ slug: 'self-spec', title: 'Drafting for yourself', hook: 'One model, two heads: diffusion drafts, AR checks.' },
+					{ slug: 'self-spec', title: 'Self-speculation', hook: 'One model, two heads: diffusion drafts, AR checks.' },
 				],
 			},
 			{

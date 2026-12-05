@@ -14,33 +14,34 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| M01 | [Why not left to right?](https://buffett0323.github.io/learning-dllms/posts/why-diffusion/) | Autoregression commits one token at a time. What if we did not? | live |
-| M02 | [Diffusion on discrete tokens](https://buffett0323.github.io/learning-dllms/posts/discrete-diffusion/) | There is no Gaussian noise for a vocabulary. | live |
-| M03 | [Masked diffusion models](https://buffett0323.github.io/learning-dllms/posts/masked-diffusion/) | One kind of noise: [MASK]. One loss: a weighted cross-entropy. | live |
-| M04 | [Where the prompt goes](https://buffett0323.github.io/learning-dllms/posts/prompting/) | Only the answer starts as noise. | live |
+| M01 | [Why diffusion?](https://buffett0323.github.io/learning-dllms/posts/why-diffusion/) | Autoregression commits one token at a time. What if we did not? | live |
+| M02 | [Discrete diffusion](https://buffett0323.github.io/learning-dllms/posts/discrete-diffusion/) | There is no Gaussian noise for a vocabulary. | live |
+| M03 | [Masked diffusion](https://buffett0323.github.io/learning-dllms/posts/masked-diffusion/) | One kind of noise: [MASK]. One loss: a weighted cross-entropy. | live |
+| M04 | [Prompt conditioning](https://buffett0323.github.io/learning-dllms/posts/prompting/) | Only the answer starts as noise. | live |
 | M05 | [Sampling and remasking](https://buffett0323.github.io/learning-dllms/posts/sampling/) | Which blanks do we fill, and when do we change our mind? | live |
 
 #### Scaling up
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| M06 | [LLaDA, Dream, and what came next](https://buffett0323.github.io/learning-dllms/posts/open-dllms/) | Does masked diffusion scale like autoregression? Two open answers, and the versions that followed. | live |
-| M07 | [Starting from an AR checkpoint](https://buffett0323.github.io/learning-dllms/posts/ar-to-diffusion/) | Reuse the AR weights; change the mask and the objective. | live |
+| M06 | [LLaDA and Dream](https://buffett0323.github.io/learning-dllms/posts/open-dllms/) | Does masked diffusion scale like autoregression? Two open answers, and the versions that followed. | live |
+| M07 | [From AR checkpoints](https://buffett0323.github.io/learning-dllms/posts/ar-to-diffusion/) | Reuse the AR weights; change the mask and the objective. | live |
 | M08 | [Block diffusion](https://buffett0323.github.io/learning-dllms/posts/block-diffusion/) | Autoregressive across blocks, diffusion within them. | live |
-| M09 | [Mixture-of-Experts dLLMs](https://buffett0323.github.io/learning-dllms/posts/moe-dllm/) | Sparse experts, dense blocks: every token in the block wakes up its own experts. | live |
+| M09 | [MoE dLLMs](https://buffett0323.github.io/learning-dllms/posts/moe-dllm/) | Sparse experts, dense blocks: every token in the block wakes up its own experts. | live |
 
 #### Steering
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
 | M10 | Constrained decoding | Grammars, when the order is not left to right. | planned |
-| M11 | Reinforcement learning for dLLMs | Policy gradients without a tractable likelihood. | planned |
+| M11 | RL for dLLMs | Policy gradients without a tractable likelihood. | planned |
 
 #### Beyond masks
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| M12 | [Continuous diffusion on embeddings](https://buffett0323.github.io/learning-dllms/posts/continuous-diffusion/) | Gaussian noise for a vocabulary after all: put the tokens in a small space first. | live |
+| M12 | [Continuous diffusion](https://buffett0323.github.io/learning-dllms/posts/continuous-diffusion/) | Gaussian noise for a vocabulary after all: put the tokens in a small space first. | live |
+| M13 | [DiffusionGemma](https://buffett0323.github.io/learning-dllms/posts/diffusiongemma/) | Random tokens, not masks: a canvas that keeps revising itself, and stops once it is sure. | live |
 
 ### Into Production
 
@@ -50,10 +51,10 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| P01 | [Caching without causality](https://buffett0323.github.io/learning-dllms/posts/kv-cache/) | Bidirectional attention breaks the KV cache. Mostly. | live |
-| P02 | [Keeping fewer tokens](https://buffett0323.github.io/learning-dllms/posts/sparse-kv/) | Most keys get almost no attention. Which ones can each head drop? | live |
-| P03 | [An exact cache again](https://buffett0323.github.io/learning-dllms/posts/block-cache/) | Make attention causal between blocks, and the KV cache stops being an approximation. | live |
-| P04 | [Trimming the masked suffix](https://buffett0323.github.io/learning-dllms/posts/suffix-window/) | Hundreds of trailing masks, and the model barely looks past the first few. | live |
+| P01 | [Approximate KV cache](https://buffett0323.github.io/learning-dllms/posts/kv-cache/) | Bidirectional attention breaks the KV cache. Mostly. | live |
+| P02 | [Sparse KV](https://buffett0323.github.io/learning-dllms/posts/sparse-kv/) | Most keys get almost no attention. Which ones can each head drop? | live |
+| P03 | [Block-causal cache](https://buffett0323.github.io/learning-dllms/posts/block-cache/) | Make attention causal between blocks, and the KV cache stops being an approximation. | live |
+| P04 | [Suffix trimming](https://buffett0323.github.io/learning-dllms/posts/suffix-window/) | Hundreds of trailing masks, and the model barely looks past the first few. | live |
 
 #### Decoding strategies
 
@@ -61,21 +62,21 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 | --- | --- | --- | --- |
 | P05 | [Parallel decoding](https://buffett0323.github.io/learning-dllms/posts/parallel-decoding/) | How many tokens can we commit in one step? | live |
 | P06 | Draft, verify, remask | Commit aggressively, then let bidirectional context take the wrong ones back. | planned |
-| P07 | Reading the denoising trajectory | The answer often settles long before the last step. Stop there, or let the steps vote. | planned |
+| P07 | Denoising trajectories | The answer often settles long before the last step. Stop there, or let the steps vote. | planned |
 
 #### Serving many requests
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| P08 | [Batching denoising steps](https://buffett0323.github.io/learning-dllms/posts/batching/) | Every request is at a different noise level. Can they share a step? | live |
+| P08 | [Batching](https://buffett0323.github.io/learning-dllms/posts/batching/) | Every request is at a different noise level. Can they share a step? | live |
 
 #### Serving engines
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| P09 | dLLMs in vLLM and SGLang | Scheduler, KV cache, sampler: what carries over from an AR engine, what bends, and what is new. | planned |
-| P10 | Engines built for dLLMs | dInfer, dLLM-Serve, Flash-dLLM: what they do that general engines do not, yet. | planned |
-| P11 | Attention masks in the kernel | Causal for some requests, bidirectional for others, in the same batch. | planned |
+| P09 | vLLM and SGLang | Scheduler, KV cache, sampler: what carries over from an AR engine, what bends, and what is new. | planned |
+| P10 | dLLM engines | dInfer, dLLM-Serve, Flash-dLLM: what they do that general engines do not, yet. | planned |
+| P11 | Attention kernels | Causal for some requests, bidirectional for others, in the same batch. | planned |
 
 ### Speculative Drafting
 
@@ -91,11 +92,11 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 
 | # | Note | Hook | Status |
 | --- | --- | --- | --- |
-| S02 | [AR drafters: from a small model to EAGLE-3](https://buffett0323.github.io/learning-dllms/posts/ar-drafters/) | Draft from the target's own features, one token per pass. | live |
-| S03 | [Diffusion drafters: DFlash 1 and 2](https://buffett0323.github.io/learning-dllms/posts/diffusion-drafters/) | A whole block in one pass. Then make the block hold together. | live |
+| S02 | [EAGLE-3](https://buffett0323.github.io/learning-dllms/posts/ar-drafters/) | Draft from the target's own features, one token per pass. | live |
+| S03 | [DFlash](https://buffett0323.github.io/learning-dllms/posts/diffusion-drafters/) | A whole block in one pass. Then make the block hold together. | live |
 | S04 | [DSpark](https://buffett0323.github.io/learning-dllms/posts/dspark/) | Between left to right and all at once, and verify only what is likely to pass. | live |
 | S05 | [Draft trees](https://buffett0323.github.io/learning-dllms/posts/draft-trees/) | Check several guesses at once, in one pass, with a tree mask. | live |
-| S06 | Drafting for yourself | One model, two heads: diffusion drafts, AR checks. | planned |
+| S06 | [Self-speculation](https://buffett0323.github.io/learning-dllms/posts/self-spec/) | One model, two heads: diffusion drafts, AR checks. | live |
 
 #### In production
 
@@ -123,6 +124,7 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 | [Nemotron-Labs-Sigma](https://buffett0323.github.io/learning-dllms/papers/sigma/) | Continuous diffusion on 16-d embeddings at 3B/8B against a matched masked model; packed CFG, DMD distillation, self-speculative decoding | on the PDF |
 | [DFlash](https://buffett0323.github.io/learning-dllms/papers/dflash/) | A 5-layer block diffusion drafter for AR models: one-pass drafting, target features injected as KV | on the PDF |
 | [DSpark](https://buffett0323.github.io/learning-dllms/papers/dspark/) | Parallel drafter plus a left-to-right Markov head; confidence-scheduled, load-aware verification in DeepSeek-V4 | on the PDF |
+| [Parallel Reconsideration](https://buffett0323.github.io/learning-dllms/papers/parallel-reconsideration/) | A second pass of an EAGLE drafter where it is unsure, batched with the next draft step; gate, bid, extra tree branches | on the PDF |
 
 <!-- ## Writing
 
