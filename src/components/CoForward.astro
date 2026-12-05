@@ -1,0 +1,165 @@
+---
+// Parallel Reconsideration (paper note), why the second look adds no draft step. Toy round of 4 draft steps,
+// with positions 1 and 3 reconsidered. Each box is one forward of the drafter's single layer M, in time order.
+// Sequential: a reconsideration is its own forward, so the draft stalls (4 + 2 = 6 forwards). Co-forward: the
+// reconsideration of position p needs only f_p, and the next ordinary step needs only the token sampled from
+// f_p, so the two go into the same batch (4 forwards, each a row wider).
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+
+type Row = { t: string; re?: boolean };
+const seq: { rows: Row[]; stall?: boolean }[] = [
+	{ rows: [{ t: 'f₁' }] },
+	{ rows: [{ t: 'f₁′', re: true }], stall: true },
+	{ rows: [{ t: 'f₂' }] },
+	{ rows: [{ t: 'f₃' }] },
+	{ rows: [{ t: 'f₃′', re: true }], stall: true },
+	{ rows: [{ t: 'f₄' }] },
+];
+const co: { rows: Row[] }[] = [
+	{ rows: [{ t: 'f₁' }] },
+	{ rows: [{ t: 'f₂' }, { t: 'f₁′', re: true }] },
+	{ rows: [{ t: 'f₃' }] },
+	{ rows: [{ t: 'f₄' }, { t: 'f₃′', re: true }] },
+];
+
+const W = 660;
+const X0 = 112; // first slot
+const SW = 78; // slot width
+const GAP = 8;
+const sx = (i: number) => X0 + i * (SW + GAP);
+const RH = 28; // row height
+const Y1 = 34; // sequential row top
+const Y2 = 132; // co-forward row top
+const H = 252;
+---
+
+<figure class="cf">
+	<svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Sequential reconsideration takes six forwards of the drafter layer; co-forwarding fits the same work into four, each with one extra row.">
+		<text x="12" y={Y1 + 19} class="t b">Sequential</text>
+		{seq.map((s, i) => (
+			<g>
+				<rect x={sx(i)} y={Y1} width={SW} height={RH + 8} rx="6" class:list={['slot', { stall: s.stall }]} />
+				<rect x={sx(i) + 8} y={Y1 + 4} width={SW - 16} height={RH} rx="4" class:list={['row', { re: s.rows[0].re }]} />
+				<text x={sx(i) + SW / 2} y={Y1 + 23} text-anchor="middle" class="t">{s.rows[0].t}</text>
+				{s.stall && <text x={sx(i) + SW / 2} y={Y1 + RH + 24} text-anchor="middle" class="t s warn">stall</text>}
+			</g>
+		))}
+		<text x="12" y={Y1 + 35} class="t s">6 forwards</text>
+
+		<text x="12" y={Y2 + 19} class="t b o">Co-forward</text>
+		{co.map((s, i) => (
+			<g>
+				<rect x={sx(i)} y={Y2} width={SW} height={s.rows.length * RH + 8 + (s.rows.length - 1) * 4} rx="6" class:list={['slot', { batch: s.rows.length > 1 }]} />
+				{s.rows.map((r, j) => (
+					<g>
+						<rect x={sx(i) + 8} y={Y2 + 4 + j * (RH + 4)} width={SW - 16} height={RH} rx="4" class:list={['row', { re: r.re }]} />
+						<text x={sx(i) + SW / 2} y={Y2 + 23 + j * (RH + 4)} text-anchor="middle" class="t">{r.t}</text>
+					</g>
+				))}
+			</g>
+		))}
+		<text x="12" y={Y2 + 35} class="t s">4 forwards</text>
+		<text x={sx(4) + 4} y={Y2 + 19} class="t s">same 4 steps as without</text>
+		<text x={sx(4) + 4} y={Y2 + 33} class="t s">reconsideration; two are</text>
+		<text x={sx(4) + 4} y={Y2 + 47} class="t s">one row wider</text>
+
+		<line x1={X0} x2={W - 12} y1={H - 28} y2={H - 28} class="axis" />
+		<text x={W - 12} y={H - 12} text-anchor="end" class="t s">time: one box = one forward of the drafter layer M →</text>
+		<g class="legend">
+			<rect x="12" y={H - 22} width="12" height="12" rx="2" class="row" />
+			<text x="30" y={H - 12} class="t s">ordinary step</text>
+			<rect x="120" y={H - 22} width="12" height="12" rx="2" class="row re" />
+			<text x="138" y={H - 12} class="t s">second look</text>
+		</g>
+	</svg>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+	.cf {
+		--c-o: #c2410c;
+		--c-r: #b42318;
+		margin: 2rem 0;
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .cf {
+		--c-o: #f08a4b;
+		--c-r: #f2716b;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .cf {
+			--c-o: #f08a4b;
+			--c-r: #f2716b;
+		}
+	}
+	svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		font-family: var(--mono);
+	}
+	.t {
+		font-size: 12px;
+		fill: var(--fg);
+	}
+	.t.s {
+		font-size: 10px;
+		fill: var(--muted);
+	}
+	.t.b {
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.t.o {
+		fill: var(--c-o);
+	}
+	.t.warn {
+		fill: var(--c-r);
+	}
+	.slot {
+		fill: var(--code-bg);
+		stroke: var(--line);
+		stroke-width: 1.2;
+	}
+	.slot.stall {
+		stroke: var(--c-r);
+		stroke-width: 1.6;
+		stroke-dasharray: 4 3;
+	}
+	.slot.batch {
+		stroke: var(--c-o);
+		stroke-width: 2;
+	}
+	.row {
+		fill: var(--surface);
+		stroke: var(--fg);
+		stroke-opacity: 0.55;
+		stroke-width: 1.3;
+	}
+	.row.re {
+		fill: color-mix(in srgb, var(--c-o) 16%, var(--surface));
+		stroke: var(--c-o);
+		stroke-opacity: 1;
+	}
+	.axis {
+		stroke: var(--fg);
+		stroke-opacity: 0.4;
+	}
+	figcaption {
+		margin-top: 0.6rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.cf {
+			padding: 0.75rem;
+		}
+	}
+</style>

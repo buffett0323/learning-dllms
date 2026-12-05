@@ -105,6 +105,12 @@ EAGLE 3.1 (EAGLE, vLLM and TorchSpec teams, May 2026; blog post) targets a weakn
 
 The post reports up to 2× longer acceptance than EAGLE-3 on long contexts, and better carry-over from the depths seen in training to deeper drafting at test time. In vLLM it is a config option on the EAGLE-3 path, and old EAGLE-3 checkpoints still load.
 
+## A second look where the drafter is unsure
+
+Every EAGLE drafter spends the same compute on every guess: one pass of one layer. Parallel Reconsideration (Google, November 2026; [my notes](../../papers/parallel-reconsideration/)) spends more only where the drafter is unsure, which the authors call **draft-time scaling**. A second pass of the same layer re-decides an unsure token, and its guess joins the tree as an extra branch.
+
+The second pass is nearly **free**. It needs only the feature the drafter has already computed, so it rides in the batch of the next ordinary draft step, as one more row. At small batch that forward is memory-bound, so the round gets about 2% longer, not one step longer. Built on EAGLE-3.1, it gives 5–10% longer acceptance and 3.5–9% more speed. A second layer on every step, for comparison, is 7% slower.
+
 ## Where a diffusion drafter takes over
 
 EAGLE-3 is the cheap AR drafter pushed as far as it goes. Its limits come from the one-layer, one-pass-per-guess design:
@@ -122,3 +128,4 @@ EAGLE-3 is the cheap AR drafter pushed as far as it goes. Its limits come from t
 5. Leviathan, Kalman, Matias. *Fast Inference from Transformers via Speculative Decoding*. ICML 2023. [arXiv](https://arxiv.org/abs/2211.17192)
 6. Papers by Hand. *Speculative Decoding, Explained: Why EAGLE-3 Finally Scales*. 2026. [Video](https://www.youtube.com/watch?v=aXdQ3JbRb98)
 7. EAGLE, vLLM and TorchSpec teams. *EAGLE 3.1: Advancing Speculative Decoding Through Collaboration Between the EAGLE Team, vLLM, and TorchSpec*. 2026. [Post](https://vllm.ai/blog/2026-05-26-eagle-3-1)
+8. Le, Dong, Khadem, Sun, Song, Huang, Radpour, Shrivastava, He. *Give the Drafter a Second Chance to Guess: Parallel Reconsideration for Speculative Decoding*. 2026. [arXiv](https://arxiv.org/abs/2611.05724)

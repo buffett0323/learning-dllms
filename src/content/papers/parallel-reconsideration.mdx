@@ -1,0 +1,176 @@
+---
+title: 'Give the Drafter a Second Chance to Guess: Parallel Reconsideration for Speculative Decoding'
+authors: 'Hoang Anh Duy Le, Huibing Dong, Alireza Khadem, Ziteng Sun, Xiang Song, Yizheng Huang, Soroush Radpour, Anshumali Shrivastava, Ye He (Google, Rice University)'
+venue: 'arXiv'
+year: 2026
+pdf: 'parallel-reconsideration.pdf'
+url: 'https://arxiv.org/abs/2611.05724'
+license: 'CC BY 4.0'
+hook: 'Where an EAGLE drafter is unsure, let it think once more, in the same batch as the next draft step.'
+readDate: '2026-12-05'
+---
+
+import Annotation from '../../components/Annotation.astro';
+import CoForward from '../../components/CoForward.astro';
+
+An EAGLE-style drafter ([S02](../../posts/ar-drafters/)) spends exactly one pass of its one layer on every token, easy or hard. This paper gives the uncertain tokens a **second pass**. That pass goes into the same batch as the next ordinary draft step, so it adds about 2% to a round instead of a whole extra step. The reconsidered token becomes an **extra branch** in the draft tree. The target verifies the tree as usual, so the output does not change.
+
+Result: 5–10% longer acceptance and 3.5–9% faster than EAGLE-3.1 at the same verify budget, on Llama-3.1-8B, Qwen3-8B and Gemma-3-12B.
+
+## The cost to beat
+
+$$
+\text{cost per token} = \frac{\gamma \cdot t_\text{step} + T_\text{verify}}{\tau}
+$$
+
+- $\gamma$: draft steps per round, each one forward of the drafter's layer, taking $t_\text{step}$.
+- $T_\text{verify}$: one target pass over the draft tree.
+- $\tau$: tokens accepted per round.
+
+A better drafter must raise $\tau$ faster than it raises the top. A second layer raises $t_\text{step}$ on all $\gamma$ steps, easy ones included: +2% $\tau$, −7% speed (Table 3). Parallel Reconsideration leaves $\gamma$ and $T_\text{verify}$ alone, adds a small $\varepsilon$ to $t_\text{step}$, and raises $\tau$.
+
+## Three parts: self-query, gate, bid
+
+They answer different questions, and only the first is about what the layer computes.
+
+| | Question | How |
+|---|---|---|
+| **Self-query** $Q$ | What does the second look read? | A learned vector put where the next token's embedding would go, so the layer refines position $p$ instead of moving to $p+1$. |
+| **Gate** | Can another look still help here, and how much to trust it? | A small learned head on the feature, giving a halt probability per pass. Trained, because the drafter's confidence is equally low whether the miss is fixable or not. |
+| **Bid** | Of the nodes worth a look, which get the $m$ slots this step? | $\log \Pr[\text{reach } v] + \log \Pr[v\text{'s best child is wrong}]$: the chance the draft breaks right after $v$. Plain confidence works here. |
+
+So the gate filters (which nodes *could* gain), and the bid ranks (which gain most, now). The gate's halt probability is used again later, to mix the second look's distribution into the first (p.7).
+
+## Why it adds no draft step
+
+The second look at position $p$ needs only $f_p$. The next ordinary step needs only the token sampled from $f_p$. Neither waits for the other, so both go into one forward of the drafter's layer:
+
+<CoForward caption="A toy round of 4 draft steps, with positions 1 and 3 reconsidered. Run in series, each second look stalls the draft: 6 forwards. Co-forwarded, it rides in the next step's batch: still 4 forwards, two of them one row wider. In the paper, 8 steps with 3 reconsidered: serial drafting would be 37.5% longer; co-forwarded, the whole round is 1.5–2.2% longer." />
+
+The extra row is nearly free because at small batch a forward is **memory-bound**: the time goes to loading the layer's weights from memory, and once they are loaded, one more row of arithmetic costs little. The same reason makes verifying many drafts in one target pass cheap (S01). This stops holding as the batch grows and the forward becomes compute-bound (see p.8).
+
+<Annotation page={1} line={10} text="Many of the tokens the target rejects are" color="blue">
+**The claim.** Many rejected guesses are not cases where the drafter was confidently wrong. The drafter was unsure, while the target had a clear answer. One pass of one small layer was not enough compute to settle the token, and the drafter had to commit and move on anyway.
+</Annotation>
+
+<Annotation page={2} line={6} text="The obvious fix is to give the drafter more capacity" color="blue">
+**Why not a bigger drafter.** See the cost formula above: a second layer raises $t_\text{step}$ at every step, including the easy majority. The fix has to be **selective** (extra compute only where it is unsure), **nearly free** (no extra sequential step) and **lossless** (verification untouched).
+</Annotation>
+
+<Annotation page={3} line={37} text="Observation 1: confidence measures the opportunity cost" color="blue">
+**Confidence predicts acceptance.** For EAGLE-3.1 on Llama-3.1-8B, guesses with top-1 confidence at or above 0.9 pass 95.6% of the time. In the lowest bucket, 7.3% pass. This is the premise of EAGLE-2's dynamic tree and of DSpark's survival probability (S02, S04).
+</Annotation>
+
+<Annotation page={3} line={43} text="Observation 2: a fair share of rejections is recoverable" color="blue">
+**But confidence cannot tell which misses are fixable.** Among rejected guesses (Fig. 1b):
+
+| | Share of rejects |
+|---|---|
+| Drafter unsure (< 0.5) | 62.1% |
+| … and the target fairly sure (≥ 0.5) | 43.6% |
+| … and the target decisive (≥ 0.9) | 17.0% |
+| … and the target unsure too | 18.5% |
+| Drafter sure (≥ 0.9) | 2.5% |
+
+Where the target is decisive, a right token existed, so the miss is recoverable. Where both are unsure, the next token is genuinely open, and more compute will not help much. The drafter's confidence looks the same in both cases, so deciding which positions to revisit needs a **learned gate**, not a threshold on confidence.
+</Annotation>
+
+<Annotation page={4} line={29} text="3.1. The reconsideration step" color="green">
+**One more pass, without moving.** An ordinary step reads the current feature and the embedding of the token just sampled, and predicts the **next** position's feature:
+
+$$
+f^0_{p+1} = M\big(\mathrm{fc}(f^0_p,\ e(t_{p+1}))\big)
+$$
+
+Reconsideration runs the same layer $M$ again, but puts the self-query $Q(f^0_p)$ where the next token's embedding would go:
+
+$$
+f^1_p = M\big(\mathrm{fc}(f^0_p,\ Q(f^0_p))\big), \qquad \tilde t_{p+1} \sim \mathrm{head}(f^1_p)
+$$
+
+So it refines the guess at the **same** position. $M$ is shared, so no new layer is added: only $Q$ and a small gate.
+</Annotation>
+
+<Annotation page={5} line={5} text="steering embedding" color="green">
+**Why a learned query.** In EAGLE, the token embedding tells the layer which branch to advance along. Reconsideration does not advance; it re-decides the token it is unsure about. So it needs a different input that means "look again here". The ablation (Table 3): replacing $Q(f^0_p)$ by the embedding of the current token costs 4.1% of acceptance.
+</Annotation>
+
+<Annotation page={5} line={13} text="a small gate at level" color="green">
+**The gate.** After each pass $r$, a small gate outputs a halt probability $\lambda_r$. Then $q(r) = \lambda_r \prod_{s<r}(1-\lambda_s)$ is the chance of stopping exactly at pass $r$. This is the halting scheme of adaptive-compute models (universal transformers, PonderNet), applied to a drafter. It learns from the feature whether another pass can still help, which is what confidence alone cannot say (Observation 2).
+</Annotation>
+
+<Annotation page={5} line={26} text="are disjoint, so the two can be batched into a single forward" color="green">
+**Co-forwarding.** The two forwards in Eq. 5 are disjoint: different inputs, no dependency. See the figure above. Measured (p.27): 1.5–2.2% per round, against 37.5% longer drafting if serial.
+</Annotation>
+
+<Annotation page={5} line={33} text="must serve two heads at once" color="green">
+**Training two readouts from one layer.** The one-pass output must stay as good as an ordinary drafter's, and the second pass must fix what it misses. Two naive losses fail:
+
+- **Train only the second pass**: the first gets worse, and every token then needs a second look.
+- **Train both equally**: the easy solution is $f^1 \approx f^0$, and the second pass just repeats the first guess.
+
+Their loss (Eq. 6): the first pass always gets the full token loss. Each later pass gets its token loss weighted by $q(r)$, the share of positions the gate stops there, so a pass learns where it is actually used. An entropy term keeps the gate from abandoning a pass.
+</Annotation>
+
+<Annotation page={6} line={18} text="The mixed cache." color="green">
+**Train on what serving sees.** In serving, a reconsidered node writes the K/V of its last pass into the cache, so later positions attend to a mix of first-pass and second-pass entries. Training copies this: at each position it samples a halt depth from $q$ and uses that pass's K/V. This is EAGLE-3's training-time test idea again (S02): make the drafter's training inputs look like its inference inputs.
+</Annotation>
+
+<Annotation page={6} line={38} text="reconsideration pool" color="green">
+**Serving on the EAGLE-3.1 tree.** The tree grows as before: each step advances the $B_w$ best frontier nodes, and at the end the $B$ best nodes overall are verified. Next to that, each step also reconsiders the $m$ nodes with the highest **bid**:
+
+$$
+\mathrm{bid}(v) = \underbrace{s(v)}_{\log \Pr[\text{reach } v]} + \underbrace{\log\big(1 - \max_t \pi_\text{one}(t \mid v)\big)}_{\log \Pr[\text{its best child is wrong}]}
+$$
+
+The sum is the log-probability that the draft breaks right after $v$. $s(v)$ is EAGLE-2's path score $V$, in log form (S02). The gate decides whether a second look *can* help; the bid decides which nodes it is most worth spending on now.
+</Annotation>
+
+<Annotation page={7} line={26} text="sets how far the reconsidered distribution is trusted" color="green">
+**An extra branch, not a replacement.** The reconsidered token joins the tree beside the first-pass children, so it can only add an accepted token where the first guess would have failed. Its probability is a mix:
+
+$$
+\pi_\text{mix} = \pi_\text{one} + q(d_v)\,\big(\pi_{d_v} - \pi_\text{one}\big)
+$$
+
+That changes the scores of every node below $v$, and the final cut ranks all nodes together. Verification itself is not changed.
+</Annotation>
+
+<Annotation page={8} line={6} text="We compare Parallel Reconsideration against" color="pink">
+**A fair setup.** EAGLE-3.1 here means EAGLE-3 plus the attention-drift normalization fixes (S02). Both drafters have one layer, the same training recipe and data (SpecForge, UltraChat), and the same serving engine (SGLang) on one H200, with the same tree settings.
+
+The speedups (about 2–3×) are lower than the EAGLE-3 paper's (4.4× on LLaMA-3.1-8B) because SGLang's plain decoding is already fast. Gains over a strong baseline are the honest number.
+</Annotation>
+
+<Annotation page={8} line={38} text="Speculative decoding is hardest to justify at" color="pink">
+**Under load: read with care.** Table 2 stops at 16 requests, which is still small. The gain mostly holds, but it flips in two cells: Llama on LiveCodeBench at 8 requests (1.33× vs 1.40×) and Gemma on MT-Bench at 16 (1.40× vs 1.50×).
+
+"Acceptance from the draft budget, not the verification budget" is right per round: the target still checks $B$ nodes. But "almost free" assumes the drafter's forward is memory-bound, and that holds less as the batch grows. At DSpark-scale batches, untested (S04, S07).
+</Annotation>
+
+<Annotation page={10} line={12} text="A bigger drafter instead." color="pink">
+**Selective compute beats more compute.** A two-layer EAGLE-3.1 gains 2.0% acceptance and loses 7.0% speedup. Against Parallel Reconsideration it is 5.8% lower in acceptance and 13.1% lower in speedup. Same lesson as DFlash (S03): spend depth where it pays, not on every step.
+</Annotation>
+
+<Annotation page={20} line={37} text="D.2. Reconsidering against drafting wider" color="pink">
+**The control that matters.** Parallel Reconsideration forwards $B_w + m$ rows per step, EAGLE-3.1 only $B_w$. Maybe any extra rows would help? Give EAGLE-3.1 the same 3 extra rows for breadth (Gemma-3-12B, $B = 48$, temperature 1):
+
+| | Acceptance, avg. | Speedup, avg. |
+|---|---|---|
+| EAGLE-3.1, 6 rows | 4.79 | 2.53× |
+| + 3 rows for new siblings | 4.87 | 2.55× |
+| widen to 9 rows | 4.84 | 2.54× |
+| + 3 rows reconsidered (PR) | 5.25 | 2.75× |
+
+Breadth adds 1–2%; reconsideration adds 9.6%. So the gain comes from the second look, not from the bigger batch. It also holds on another base drafter, HASS: +7.5% acceptance (D.4).
+</Annotation>
+
+<Annotation page={23} line={42} text="Reconsideration recovers 28.5% of all rejected tokens" color="pink">
+**It fixes the misses it was meant to fix.** Of the guesses the first pass gets wrong, the second pass gets 28.5% right. Recovery rises with the target's confidence: 16.4% → 26.7% → 39.9%. Where the drafter was unsure but the target decisive, 39.7%. Where both were unsure, 17.7%. So it does not just sharpen what the drafter already believed; it finds answers that were there to be found.
+</Annotation>
+
+<Annotation page={25} line={20} text="These methods reduce the" color="yellow">
+**Block drafters.** The authors say this composes with DFlash and DSpark, since a block drafter also commits every position from one pass, but they leave it untested.
+
+My reading: for a diffusion drafter, "reconsider the unsure positions" means a second denoising step on the low-confidence positions only. DFlash chose a single step to keep drafting at one pass (S03). But the trick that makes it free here does not carry over. EAGLE hides the second look inside its next draft step; a one-pass block drafter has no next step, so a second look would cost a second, if small, drafter pass.
+</Annotation>
