@@ -1,26 +1,88 @@
 ---
-title: 'Drafting for yourself'
+title: 'Self-speculation'
 hook: 'One model, two heads: diffusion drafts, AR checks.'
-description: 'Draft. Self-speculative decoding: a dLLM trained with an AR loss alongside drafts a block with its diffusion head and verifies it with its AR head. Sigma and NLD, and why the speedups need reading carefully.'
-pubDate: '2026-11-21'
-draft: true
+description: 'Self-speculative decoding: one model drafts a block in diffusion mode and checks it in AR mode. Two passes per round (Sigma, NLD), one pass that checks and pre-drafts at once (TiDAR), and DiffusionGemma, which supports both modes. Lossless with respect to whom, and what load does to it.'
+pubDate: '2026-12-05'
 ---
 
 import SpecDecode from '../../components/SpecDecode.astro';
+import TiDARStep from '../../components/TiDARStep.astro';
+import TiDARLoop from '../../components/TiDARLoop.astro';
 
-{/* Draft. Planned: NLD in more detail; how the acceptance fine-tune works. */}
+The drafters in S02–S05 are separate from the target: a small model, a one-layer head, a small diffusion model. Here the target drafts for itself. One set of weights has two modes:
 
-The drafters in S02–S04 are separate models next to the target. Here the target drafts for itself.
+- **Diffusion mode** guesses a whole block in one pass: **drafter**.
+- **AR mode** reads the block with causal attention, like any AR model: **verifier**.
+
+The drafter is then as strong as the whole model, not a one-layer head, and there is only one model to train, serve and cache.
 
 <SpecDecode show={['ar', 'classic', 'self']} caption="One 13-token answer, three ways, in toy cost units (one step of the big model = 1). Self-speculative: the big model's own diffusion head drafts a block of 8 (1.25), its AR head verifies (1.25). Every lane outputs the big model's greedy text." />
 
-Nemotron-Labs-Sigma ([notes](../../papers/sigma/)) and NLD are dLLMs trained with an AR loss alongside (M12), so one backbone has both a diffusion head and a causal AR head. One round: the diffusion head drafts a block of 32 from pure noise in one call, and the AR head verifies it in one causal pass. One model, one KV cache.
+## Where the two modes come from
 
-The output is the AR head's greedy text, so the quality is that of the model's **AR mode**, not its diffusion mode: for Sigma-8B, 67.48 instead of 71.16 on its base benchmarks.
+dLLMs adapted from AR checkpoints (M07) retain AR capabilities, as seen in DiffusionGemma. Sigma, NLD, and TiDAR explicitly preserve this using a joint next-token and diffusion loss. Since plain block diffusion (M08) leaks labels inside bidirectional blocks, Sigma and NLD add a separate causal stream for clean tokens, while TiDAR restricts bidirectionality to the final block.
 
-Two cautions on the reported numbers. Speedups are against the **same model's** AR decoding, and a round costs 3.0–3.5 AR steps, not 2, because both passes cover the whole block. And in absolute tokens per second, Sigma and NLD are within a few percent of each other, while NLD's AR head is more accurate (GSM8K 88.8 against 86.4 at 8B). Sigma's drafts are accepted more, but that buys no clear win.
+| | Two modes | One round |
+|---|---|---|
+| **Sigma, NLD** (NVIDIA) | one backbone, a diffusion head and an AR head | **2 passes**: draft a block, then verify it |
+| **TiDAR** (NVIDIA) | one model; the attention mask decides the mode, per part of the sequence | **1 pass**: verify the last drafts and draft the next ones together |
+| **DiffusionGemma** (Google DeepMind) | the same weights and LM head; diffusion with a block mask, AR with a causal mask | mainly pure diffusion; self-speculation is supported, not measured |
+
+## Two passes per round: Sigma and NLD
+
+Nemotron-Labs-Sigma ([notes](../../papers/sigma/)) and NLD, a masked model from the same group, run the plain loop. The diffusion head drafts a block of 32 from noise in one call, and the AR head verifies it in one causal pass, against the same KV cache. At batch 1 on a GB200, the distilled 8B models accept 7–12 tokens per round and run 2.4–4.2× faster than their own AR decoding.
+
+A round is not cheap, though: both passes cover the whole block, so it costs 3.0–3.5 AR steps, not 2. And in absolute tokens per second, Sigma and NLD are within a few percent of each other, while NLD's AR mode is more accurate (GSM8K 88.8 against 86.4 at 8B).
+
+## One pass per round: TiDAR
+
+TiDAR ("Think in Diffusion, Talk in Autoregression") puts both jobs into one forward. The sequence has three parts, each with its own attention pattern:
+
+1. **The prefix**, from the KV cache.
+2. **Last round's drafts**, read causally. This is the AR check.
+3. **Masks for the next round**, bidirectional within a block, drafted in one diffusion step.
+
+The catch is that the next drafts depend on how many of the current drafts pass, which is only known after this forward. TiDAR drafts for **every outcome** at once: one block of masks per possible number of kept drafts. After the check, it keeps the block that matches.
+
+<TiDARStep caption="Draft length 3, toy tokens. “we” was sampled by the AR mode in the last forward, so it is certain; “help” and “you” are diffusion guesses. In one forward, the AR mode checks them (“help” passes, “you” fails) while the diffusion mode fills one block of masks per possible outcome. The block that assumed “we help” becomes the next round's drafts, with its first slot replaced by the AR mode's own token for that position." />
+
+Two details make the loop close. The first draft of each round is not a guess: the AR mode sampled it in the forward before, so a round always commits at least one token. And each block's first slot falls on the position where the AR mode has just picked a token, so that slot is overwritten by the AR mode's pick. The paper shows this in its figures rather than spelling it out; the walk-through below is my reading of them.
+
+<TiDARLoop caption="Three TiDAR forwards with toy tokens, draft length 3. Each forward verifies the last drafts and drafts the next ones; the block that matches the outcome becomes the next drafts. The forwards commit 2, 3 and 1 tokens: a full accept, a partial one and a miss at the first guess." />
+
+This works for the same reason as Parallel Reconsideration's second look (S05): at small batch a forward is memory-bound, so extra token slots are nearly free. A block of $k$ drafts costs about $k + k^2$ slots per forward. 
+{/* TiDAR reports 4.71× (1.5B) and 5.91× (8B) more tokens per second than AR models of the same size, and more than EAGLE-3 in its measurements. */}
+
+## DiffusionGemma: both modes in one checkpoint
+
+DiffusionGemma (M13) is Gemma 4 (25.2B total, 3.8B active, MoE) fine-tuned into a block diffusion model with 256-token canvases. Its main mode is **pure diffusion, no verifier**. {/*: about 12 denoising steps per canvas, about 20 tokens per forward, 1,479 tokens per second on one H100 at batch 1. Gemma 4 with MTP speculative decoding gets 303. The price is quality: diffusion mode scores below Gemma 4.*/}
+The same weights still run as an AR model with a causal mask, and that mode scores **between** diffusion mode and the original Gemma 4. So one checkpoint has three ways to serve:
+
+| Mode | Speed | Quality |
+|---|---|---|
+| Pure diffusion | fastest (about 20 tokens per forward) | lowest |
+| Pure AR | one token per forward | between |
+| Self-speculation: draft in diffusion, check in AR | not measured | exactly the AR mode's |
+
+The report calls TiDAR's setup "a configuration that DiffusionGemma also supports" and points to hybrid decoding as future work. The interesting trade is the third row: AR-mode quality at a speed between the other two, with no second model.
+
+## Lossless with respect to whom?
+
+The drafters in S02–S05 give **exactly the original target's** output. Self-speculation gives exactly the output of the model's **own AR mode**, and diffusion training moves that mode away from the AR checkpoint it started from:
+
+- **Sigma-8B**: AR mode averages 67.48, against 71.16 in diffusion mode.
+- **TiDAR**: matches its AR baseline at 1.5B; "minimal loss" at 8B. The authors themselves note that speculative decoding, unlike TiDAR, guarantees the base model's exact output.
+- **DiffusionGemma**: AR mode is below Gemma 4.
+
+And the speedups are against the **same model's** AR decoding. Self-speculation is a new model with a fast exact sampler for its AR mode. It is not a way to speed up an existing AR model without changing it.
+
+## Under load
+
+All of these spend spare token slots: a block drafted in the same pass, or $k^2$ masks for every outcome. At batch 1 the slots are free. With many requests the target pass becomes compute-bound (S07), and every extra slot costs time another request could use. DiffusionGemma's own measurement: Gemma 4 with MTP overtakes it in total throughput beyond about 32 concurrent requests. Like DSpark's scheduler (S04), self-speculation would need to draft less as load grows. None of these papers measures that yet.
 
 ## References
 
 1. Yang et al. *Large Language Continuous Diffusion Models* (Nemotron-Labs-Sigma). 2026. [arXiv](https://arxiv.org/abs/2610.02665)
-2. Fu et al. Nemotron-Labs-Diffusion (NLD). 2026.
+2. Fu et al. *Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding*. Technical report, NVIDIA, 2026.
+3. Liu, Dong et al. *TiDAR: Think in Diffusion, Talk in Autoregression*. MLSys 2026. [arXiv](https://arxiv.org/abs/2511.08923)
+4. DiffusionGemma Team. *DiffusionGemma Technical Report*. Google DeepMind, 2026. [arXiv](https://arxiv.org/abs/2608.00146)
