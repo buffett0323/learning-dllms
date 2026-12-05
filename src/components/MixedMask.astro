@@ -1,0 +1,134 @@
+---
+// One forward with three requests at different stages (P09), after the situation the vLLM DiffusionGemma post
+// describes, redrawn. Each request has 4 cached context tokens (K/V already in the cache) and 4 tokens in this
+// forward. Prefill and commit are causal: each query sees the cache and the tokens up to itself. Denoise is
+// bidirectional over the canvas: every query sees the whole canvas and the cache. Before per-request flags, one
+// batch could only be all causal or all bidirectional.
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+const reqs = [
+	{ name: 'prefill', sub: 'causal, writes K/V', kind: 'causal', ctx: 0 },
+	{ name: 'denoise', sub: 'bidirectional, reads K/V', kind: 'bi', ctx: 4 },
+	{ name: 'commit', sub: 'causal, writes K/V', kind: 'causal', ctx: 4 },
+];
+const Q = 4;
+const C = 22; // cell
+const GX = 26; // grid x offset inside a panel
+const GY = 58;
+const PW = 250;
+---
+
+<figure class="mm">
+	<svg viewBox="0 0 760 214" role="img" aria-label="Three requests in one batch: prefill and commit use causal masks, denoise uses a bidirectional mask over the canvas; all read the cached context.">
+		{reqs.map((r, p) => {
+			const x0 = 10 + p * PW;
+			const keys = r.ctx + Q;
+			return (
+				<g>
+					<text x={x0 + GX} y="22" class="t b">{`request ${p}: ${r.name}`}</text>
+					<text x={x0 + GX} y="38" class="t s">{r.sub}</text>
+					{Array.from({ length: keys }, (_, k) => (
+						<text x={x0 + GX + k * C + C / 2} y={GY - 6} text-anchor="middle" class="t s">
+							{k < r.ctx ? 'c' : r.kind === 'bi' ? 'x' : 'q'}
+						</text>
+					))}
+					{Array.from({ length: Q }, (_, q) =>
+						Array.from({ length: keys }, (_, k) => {
+							const cached = k < r.ctx;
+							const own = k - r.ctx;
+							const on = cached || r.kind === 'bi' || own <= q;
+							return (
+								<rect
+									x={x0 + GX + k * C}
+									y={GY + q * C}
+									width={C - 2}
+									height={C - 2}
+									rx="2"
+									class:list={['cell', { on, cache: on && cached }]}
+								/>
+							);
+						}),
+					)}
+					<text x={x0 + GX} y={GY + Q * C + 18} class="t s">
+						{r.ctx ? `${r.ctx} cached keys + ${Q} in this forward` : `${Q} prompt tokens`}
+					</text>
+				</g>
+			);
+		})}
+		<g class="legend">
+			<rect x="36" y="178" width="12" height="12" rx="2" class="cell on cache" />
+			<text x="54" y="188" class="t s">key from the KV cache</text>
+			<rect x="210" y="178" width="12" height="12" rx="2" class="cell on" />
+			<text x="228" y="188" class="t s">key in this forward, attended</text>
+			<rect x="430" y="178" width="12" height="12" rx="2" class="cell" />
+			<text x="448" y="188" class="t s">masked</text>
+			<text x="36" y="206" class="t s">rows = queries, columns = keys. One flag per request picks causal or bidirectional.</text>
+		</g>
+	</svg>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+	.mm {
+		--c-k: #2a7fc9;
+		--c-c: #7c4dbd;
+		margin: 2rem 0;
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .mm {
+		--c-k: #6ab4ef;
+		--c-c: #a98be0;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .mm {
+			--c-k: #6ab4ef;
+			--c-c: #a98be0;
+		}
+	}
+	svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		font-family: var(--mono);
+	}
+	.t {
+		font-size: 11px;
+		fill: var(--fg);
+	}
+	.t.s {
+		font-size: 10px;
+		fill: var(--muted);
+	}
+	.t.b {
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.cell {
+		fill: var(--code-bg);
+		stroke: var(--line);
+		stroke-width: 1;
+	}
+	.cell.on {
+		fill: color-mix(in srgb, var(--c-k) 55%, var(--surface));
+		stroke: none;
+	}
+	.cell.on.cache {
+		fill: color-mix(in srgb, var(--c-c) 45%, var(--surface));
+	}
+	figcaption {
+		margin-top: 0.6rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.mm {
+			padding: 0.75rem;
+		}
+	}
+</style>

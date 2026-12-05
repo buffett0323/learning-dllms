@@ -1,40 +1,114 @@
 ---
 title: 'vLLM and SGLang'
 hook: 'Scheduler, KV cache, sampler: what carries over from an AR engine, what bends, and what is new.'
-description: 'Draft. Component by component, which parts of an AR serving engine a dLLM can use as is, which need extending, and which are new, for block-causal and full-attention models.'
-pubDate: '2026-11-21'
+description: 'What an AR serving engine assumes and where a dLLM breaks it. Which parts carry over, how vLLM and SGLang each bend the scheduler, attention and sampler, what SGLang switches off in dLLM mode, and what the vllm-denoisers plugin adds on top: more model families, decode and KV policies, resident/active scheduling, and speculative canvases.'
+pubDate: '2026-12-05'
 draft: true
 ---
 
-{/* Draft. Working table: each cell carries its source and evidence level (code > doc > blog > inferred). Upgrade cells to "code" while reading the vLLM DiffusionGemma PR and SGLang's LLaDA2 support. */}
+import MixedMask from '../../components/MixedMask.astro';
 
-An AR serving engine is built on one assumption: each step, each request moves forward by one token, and what it writes to the KV cache is final. A dLLM breaks it in different places depending on its attention mask. Block-causal models (DiffusionGemma, LLaDA2, SDAR; M08) break it inside the current block only. Full-attention models (LLaDA, Dream) break it everywhere (P01).
+An AR serving engine is built on one assumption: **each step, each request moves forward by one token, and what it writes to the KV cache is final.** Continuous batching, paged KV, prefix caching, chunked prefill and speculative decoding all rest on it.
 
-## Component by component
+A dLLM breaks it in different places depending on its attention mask:
 
-| Component | AR engine assumes | Block-causal dLLM | Full-attention dLLM | Source |
-|---|---|---|---|---|
-| Scheduler | one token per request per step | **extend**: a block is rescheduled for many steps without moving; vLLM reuses speculative-decoding accounting (0 sampled, all rejected) | same, whole canvas each step | vLLM blog |
-| Prefill | causal, once | **as is** (encoder mode is causal) | **no**: the prompt sees the canvas, recomputed every step (M04) | vLLM blog, M04 |
-| KV cache, prefix caching | writes are exact | **as is**: the commit pass writes exact K/V (P03) | **new**: approximate cache with refresh (P01) | vLLM blog, P01 |
-| Attention kernel | one mask type per batch | **extend**: per-request causal flag; symmetric sliding window (P11) | bidirectional; SGLang needed support added (d3LLM) | vLLM blog, d3LLM App. A.8 |
-| Sampler | one token per step | **new**: entropy-bound commit, renoise, convergence check | **new**: threshold, remasking (M05) | vLLM blog |
-| Per-request state | KV only | **new**: canvas, phase, self-conditioning (vLLM `ModelState`) | same | vLLM blog |
-| CUDA Graphs | fixed decode shape | fixed canvas; mixed prefill/denoise/commit batches: *unknown* | — | to check |
-| Speculative-decoding path | draft, verify, bonus token | **borrowed**: canvas as an all-or-nothing draft; real spec decoding alongside: *unknown* | — | vLLM blog, RFC #36155 |
-| TP / EP, MoE | — | *inferred* as is (backbone unchanged) | *inferred* as is | to check |
-| Streaming | one token at a time | bursts of a block (256 tokens in DiffusionGemma) | whole answer at once | vLLM blog |
-| Metrics | TTFT, TPOT | TPOT loses meaning; tokens per forward, tokens/s, time per block | same | P08, P04 |
-| Logits memory | $[B, 1, V]$ | $[B, L', V]$ per step | $[B, L, V]$ per step (P08) | P08 |
+- **Block-causal** models (DiffusionGemma, LLaDA2, SDAR; M08) break it inside the current block only. Everything before the block is causal, and its cache is exact (P03).
+- **Full-attention** models (LLaDA, Dream) break it everywhere. The prompt sees the canvas, so nothing can be cached exactly (P01).
 
-## Integrations so far
+So engine integrations so far are almost all for block-causal models. This note follows vLLM and SGLang as of late 2026, from their code and the vLLM DiffusionGemma post, then a third-party plugin that goes further.
 
-- **vLLM, DiffusionGemma** (June 2026): model runner v2's `ModelState` hooks plus a `DiffusionSampler`; scheduler and runner unchanged.
-- **SGLang, LLaDA2**: block diffusion support added for LLaDA 2.0 (issue #12766).
-- **SGLang, d3LLM** (full attention, LLaDA and Dream based): bidirectional attention added, multi-block decoding inside the runtime, fused kernels. 551 tokens/s on H100 at batch 1 against 108.6 for Qwen2.5-7B-Instruct (d3LLM Table 15).
+## What carries over
+
+| Part | Why it works as is |
+|---|---|
+| Prefill | the prompt is encoded causally, exactly as for an AR model |
+| KV cache, prefix caching | a finished block is committed with a causal pass, which writes the same K/V an AR model would; vLLM's automatic prefix caching needs no change |
+| Backbone, tensor and expert parallelism, quantized weights | the layers are unchanged; vLLM serves FP8 and NVFP4 DiffusionGemma checkpoints |
+
+## What bends: two engines, two answers
+
+### A step that does not move forward
+
+A denoising step changes the canvas but commits nothing, and an AR scheduler has no notion of that.
+
+- **vLLM** reuses the **speculative-decoding path** (S01). Each step, the canvas is treated as a set of drafts that are all rejected: the sampler reports 0 tokens sampled and every position rejected. The KV position does not move, and the scheduler simply schedules the same block again. At commit it reports 256 tokens at once. The scheduler and model runner are unchanged; the one addition is allowing 0 sampled tokens, since speculative decoding always emits at least the bonus token.
+- **SGLang** adds its own dLLM scheduler and request manager, and runs a block through the **chunked-prefill** path. By default (`sync` mode) one scheduler step denoises a whole block: the model runner loops over forwards until every request in the batch has converged.
+
+SGLang's default has a cost: a request that converges in 2 steps waits for the slowest one in its batch, which may take 40. Its `--dllm-fdfo` mode (first done, first out) runs one step per round and lets finished blocks leave, which is what vLLM does by construction.
+
+### One batch, three kinds of attention
+
+Running one step per forward means a batch mixes requests at different stages. Until now, "causal or not" was one flag for the whole batch. vLLM replaced it with **one flag per request** in its Triton and FlashAttention 4 kernels:
+
+<MixedMask caption="One forward, three requests, 4 tokens each in this forward. Prefill and commit are causal and write K/V. Denoise is bidirectional over its canvas and reads the cached context. Kernels skip fully masked tiles, so the causal requests still save work." />
+
+Sliding-window layers change too: on a canvas, a window of size $W$ becomes symmetric, $W$ keys on each side, $2W + 1$ in all.
+
+### The sampler and per-request state are new
+
+Each request now carries a canvas, a phase (denoising or committing), a convergence history and, for DiffusionGemma, last step's probabilities for self-conditioning (M11).
+
+- **vLLM** keeps them in a `ModelState` with hooks for input preparation, attention metadata, the sampler, and request setup and teardown. A `DiffusionSampler` replaces the usual sampler and rejection-sampler pair. A new block diffusion model needs its own `ModelState` and a one-line registration.
+- **SGLang** keeps them on the request object, and the decoding rule is a pluggable `--dllm-algorithm`: low-confidence unmasking, joint thresholds with editing (LLaDA 2.1), insertion and deletion, DiffusionGemma's renoising, and Nemotron's.
+
+## What SGLang switches off
+
+SGLang's dLLM mode overrides these settings at startup, with a warning. The reasons are my reading of the code; the warnings do not give them.
+
+| Switched off | Likely reason |
+|---|---|
+| Overlap scheduling | the CPU plans the next batch while the GPU runs this one, but what to run next depends on whether this step converged |
+| Prefill-decode disaggregation | "decode" is no longer one token per step, and commit is itself a causal pass, so the split does not hold |
+| Mixed chunked prefill | blocks already use the chunked-prefill path |
+| Hierarchical KV cache, LMCache, FlexKV | K/V of an unfinished block is temporary, and may be dropped |
+| Pipeline parallelism, LoRA | not supported yet |
+| CUDA graphs on AMD | not supported yet |
+
+Two settings are forced as well: the KV **page size equals the block size**, so a page holds exactly one block, and the attention backend is fixed per platform.
+
+## What stops making sense
+
+- **Streaming** comes in bursts of a block (256 tokens for DiffusionGemma), not one token at a time.
+- **TPOT**, time per output token, loses its meaning. Tokens per forward, tokens per second and time per block replace it.
+- **Logits memory** is $[B, \text{block}, V]$ per step, not $[B, 1, V]$ (P08).
+- **Memory is not just the KV cache.** Chiu and Liu (2026) find that vLLM's DiffusionGemma path runs out of memory at 32 requests, not because of KV, but because the sampler briefly creates four fp32 tensors of shape $[B, 256, V]$, about 1 GiB per request, every step. Streaming the vocabulary in 16 chunks, an equivalent computation, cuts that 16× and lifts the limit past 128.
+- **Cost is not length.** The number of denoising steps per block depends on how hard the content is: 1 to 48 within one workload, a 15× throughput spread at the same length. Length-based scheduling misses it.
+
+## A plugin that goes further: vllm-denoisers
+
+vllm-denoisers (Chiu, 2026) is a vLLM plugin, installed through vLLM's plugin entry point with no fork. It fills the gaps above:
+
+| Gap in stock engines | What the plugin adds |
+|---|---|
+| vLLM serves only DiffusionGemma | 14 families through a registry: LLaDA, Dream, LLaDA2, LLaDA-MoE, SDAR, TraDo, Fast-dLLM v2, DiffuCoder, Nemotron and others, plus continuous Sigma (M10) |
+| One decoding rule per model | replaceable decode policies, selectable per request: confidence (M05, P05), entropy, sub-block, editing (LLaDA 2.1), insertion and deletion |
+| No KV for full-attention models | KV policies that recompute only masked positions or a focus window, with periodic full refresh (P01) |
+| Prompts that end mid-block | block-aligned masks in FlashAttention and Triton, prefix-cache pages and prefill chunks aligned to the canvas |
+| Every admitted request runs every step | resident/active scheduling (below) |
+| A big output head at every canvas position | FP8 or INT4 output head; skip it at commit when no logprobs are asked for |
+
+### Resident and active
+
+The scheduling idea comes from Chiu and Liu (2026). A request is **resident** when it holds a slot (its KV and canvas) and **active** when it is in this step's batch. An AR engine couples the two. A dLLM does not need to: a resident that sits out a step costs no forward pass and no data movement, so pausing a request inside a block is almost free. In an AR engine, preempting a request means moving its KV.
+
+Which residents run? The entropy from a request's first denoising step ranks its remaining work at no extra cost, and the scheduler runs the predicted shortest first, with aging or a reserved share of steps for the oldest. On DiffusionGemma this raises the share of requests finishing within 30 s by 1.6 to 2.5×, for about +30% at p99. On a mixed workload, ranking by prompt length does about as well, so the entropy signal mostly helps where length says little. The plugin goes beyond the paper by learning remaining work online, per block, from finished requests.
+
+### Speculative canvases
+
+The newest feature widens a request's canvas to 2–16 blocks in one forward and fills the extra space with guesses: later denoising states of this block, and bets on the next block, as TiDAR pre-drafts (S06), arranged as a tree (S05). An `elastic` scheduler picks the width each step from a measured cost curve of the forward and the observed hit rate of each kind of guess, the trade DSpark makes for verification (S04).
+
+### Still open
+
+- Speculation cannot be combined with resident/active scheduling, KV policies or feedback policies. One open question: should a step's token budget go to **more requests** (resident/active) or to **wider canvases** (speculation)?
+- KV policies need synchronous scheduling, the same obstacle as SGLang's overlap scheduling.
+- No pipeline parallelism; tensor-parallel ranks must share a node.
+- Without resident/active, concurrency is capped at token budget ÷ canvas length: 16 requests for a 256-token canvas and a 4096-token budget.
 
 ## References
 
-1. vLLM Team and Google DeepMind. *DiffusionGemma: The First Diffusion LLM (dLLM) Natively Supported in vLLM*. vLLM blog, 2026.
-2. Bie et al. *LLaDA2.0: Scaling Up Diffusion Language Models to 100B*. 2025.
-3. Qian et al. *d3LLM: Ultra-Fast Diffusion LLM using Pseudo-Trajectory Distillation*. ICML 2026.
+1. vLLM Team and Google DeepMind. *DiffusionGemma: The First Diffusion LLM (dLLM) Natively Supported in vLLM*. vLLM blog, 2026. [Post](https://vllm.ai/blog/2026-06-10-diffusion-gemma)
+2. SGLang, `python/sglang/srt/dllm/` and `arg_groups/dllm_hook.py`. [Code](https://github.com/sgl-project/sglang)
+3. Chiu, Liu. *Efficient Diffusion Language Model Serving beyond Autoregressive Assumptions*. NeurIPS 2026 Workshop on Diffusion Language Models.
+4. Chiu. *vllm-denoisers: a vLLM plugin for diffusion language models*. 2026. [Code](https://github.com/guan404ming/vllm-denoisers)
+5. Bie et al. *LLaDA2.0: Scaling Up Diffusion Language Models to 100B*. 2025. [arXiv](https://arxiv.org/abs/2512.15745)
+6. Qian et al. *d3LLM: Ultra-Fast Diffusion LLM using Pseudo-Trajectory Distillation*. ICML 2026.
