@@ -1,0 +1,94 @@
+---
+title: 'Draft trees'
+hook: 'Check several guesses at once, in one pass, with a tree mask.'
+description: 'Why verify a tree of guesses instead of a chain, how one target pass checks every branch (a tree attention mask and depth-based positions), how sampling stays exact with several children, and how the tree''s shape went from fixed to grown each round: Medusa, Sequoia, EAGLE-2, and Parallel Reconsideration.'
+pubDate: '2026-12-05'
+---
+
+import TreeMask from '../../components/TreeMask.astro';
+import EagleTree from '../../components/EagleTree.astro';
+import ReconTree from '../../components/ReconTree.astro';
+
+A chain of drafts dies at its first miss: everything after it is thrown away. Where the drafter is unsure, it is better to put **several guesses** at that position and let the target pick. That turns the chain into a tree. The target still checks it in one pass, and the output is still exactly the target's.
+
+## Why a tree
+
+```
+chain:  How → can → I → do
+        target wants "we": all after "can" is lost
+
+tree:   How → can ─┬→ I  → do
+                   └→ we → help → you
+        target wants "we": that branch goes on
+```
+
+A tree costs more to verify: the target reads every node, not just $\gamma$ tokens. At small batch that is nearly free, because the target pass is memory-bound (S01): reading 60 tokens takes about as long as reading 6. Under load it is not free, and a big tree can make serving slower than no speculation (S07). So every tree comes with a **budget**: how many nodes to verify.
+
+## Verifying a tree in one pass
+
+Flatten the nodes into one sequence after the prefix, and change two things:
+
+- **Tree attention mask.** Each node attends to the prefix and to its own ancestors, never to another branch. "help" sees "How can we", not "I".
+- **Position ids by depth.** Two nodes at the same depth get the same position, as if each branch were the only continuation.
+
+Every node then gets the target's next-token distribution as if its branch had been run alone, all in one forward pass.
+
+<TreeMask caption="Six drafted nodes after “How can”. Right: the nodes flattened into one sequence; each row may attend only to the filled cells, which are the prefix and its own branch. After the pass, walk down from the root: the target wanted “we”, then “help”, then “you”, so that path is kept, plus the target's own next token, “with”. The “I” branch is rejected, and the “do” under it never matters." />
+
+Then walk down from the root and follow the child the target accepts, as far as it goes. The kept path is the round's output, plus one token from the target. In the KV cache, only the entries on the kept path are kept; the other branches are dropped.
+
+## Verifying with sampling
+
+With greedy decoding, a child is accepted if it is the target's top token. With sampling, S01's rule handles one draft per position; a tree has several. SpecInfer's fix is to try the children one at a time and take away from the target what each rejection rules out:
+
+```python
+def verify_children(p, q, children):
+    # p: target dist. at this node, q: drafter dist.
+    # children: drafted tokens, each sampled from q
+    for x in children:
+        if random() < min(1, p[x] / q[x]):
+            return x                  # accept: go down into x
+        p = normalize(relu(p - q))    # what is left after a reject
+    return sample(p)                  # all rejected: round ends
+```
+
+Each step is S01's rejection rule, applied with the leftover $p$ from the step before, so the output keeps the target's distribution exactly. This version assumes each child is sampled from $q$. When the children are the drafter's top-$k$ (no repeats), $q$ has to be updated too, with the rejected token removed: recursive speculative decoding (Jeon et al., 2024).
+
+## Which tree
+
+The mask works for any shape. The question is where to spend the budget.
+
+| | Tree shape | How it is chosen |
+|---|---|---|
+| SpecInfer, Medusa | fixed | set offline, e.g. combinations of each head's top guesses |
+| EAGLE-1 | fixed | one hand-set tree for every context |
+| Sequoia | fixed, optimized | dynamic programming over the acceptance rate at each position, for a given budget and hardware |
+| EAGLE-2 | **grown each round** | $V$ = product of confidences on the path; expand the top-$k$ per depth, keep the top-$m$ overall |
+| Parallel Reconsideration | grown, plus second looks | a second pass where the draft is likely to break; its guess is an extra branch |
+
+A fixed shape spends the same nodes on easy and hard contexts. EAGLE-2 lets the drafter's confidence decide, each round: deep where it is sure, wide where it is not.
+
+<EagleTree caption="EAGLE-2's dynamic tree, from S02. V, the product of confidences along a path, estimates the chance the target accepts everything up to that node. Toy numbers, k = 2 and m = 6. Since V never rises along a path, the top m nodes always form a tree." />
+
+### A second look as a branch
+
+Parallel Reconsideration (S02, [my notes](../../papers/parallel-reconsideration/)) adds one more way to grow the tree. Width already costs nothing extra: a node's top-$k$ children all come from its one feature. What one pass cannot do is revise that feature. So at nodes where the draft is likely to break, the drafter runs its layer once more and gets a new guess, which joins the tree beside the first-pass children.
+
+The node to revisit is picked by its **bid**: the chance of reaching it, times the chance its best child is wrong, which is the chance the draft breaks right after it. It reuses EAGLE-2's $V$ for the first factor.
+
+<ReconTree caption="Circles are tokens, diamonds are drafter features. The main branch is drafted one pass per step, as usual. The second look at f₁ needs only f₁, so it runs in step 2's batch, next to f₂; its guess x₂′ becomes another child of x₁ and grows its own branch in step 3. No step is added. The final cut ranks first-pass and second-look nodes together." />
+
+## Budget and load
+
+The tree budget answers the same question as DSpark's scheduler (S04): how many drafts to verify. EAGLE-2 picks the $m$ best nodes for one request with $m$ fixed. DSpark picks the best drafts across the whole batch and lets the step time decide how many. A fixed tree budget is right at one load and wrong at others: the 60-node tree that gives EAGLE-3 1.9× with 1 request gives 0.6× with 32 (S07).
+
+DFlash and DSpark, as covered in S03–S04, verify a single block, a chain. DFlash 2 looks at the top 16 candidates at each position, but uses them to choose one path, not to send a tree.
+
+## References
+
+1. Miao et al. *SpecInfer: Accelerating Generative Large Language Model Serving with Tree-based Speculative Inference and Verification*. ASPLOS 2024. [arXiv](https://arxiv.org/abs/2305.09781)
+2. Cai et al. *Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads*. ICML 2024. [arXiv](https://arxiv.org/abs/2401.10774)
+3. Chen et al. *Sequoia: Scalable, Robust, and Hardware-aware Speculative Decoding*. NeurIPS 2024. [arXiv](https://arxiv.org/abs/2402.12374)
+4. Li, Wei, Zhang, Zhang. *EAGLE-2: Faster Inference of Language Models with Dynamic Draft Trees*. EMNLP 2024. [arXiv](https://arxiv.org/abs/2406.16858)
+5. Jeon et al. *Recursive Speculative Decoding: Accelerating LLM Inference via Sampling Without Replacement*. 2024. [arXiv](https://arxiv.org/abs/2402.14160)
+6. Le et al. *Give the Drafter a Second Chance to Guess: Parallel Reconsideration for Speculative Decoding*. 2026. [arXiv](https://arxiv.org/abs/2611.05724)

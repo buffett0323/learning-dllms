@@ -1,0 +1,193 @@
+---
+// A draft tree verified in one target pass (S05). Left: the tree after the prefix "How can", with the result of
+// verification: the target wanted "we", then "help", then "you", then wrote "with" itself. Right: the same six
+// nodes flattened into one sequence. Each row is a node as a query; a filled cell means it may attend there:
+// the prefix and its own ancestors (and itself), never a sibling branch. Position ids follow depth, not the
+// flattened order.
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+
+type N = { id: string; tok: string; x: number; y: number; p?: string; d: number; s: 'acc' | 'rej' | 'gone' };
+const nodes: N[] = [
+	{ id: 'I', tok: 'I', x: 140, y: 80, p: 'pre', d: 1, s: 'rej' },
+	{ id: 'we', tok: 'we', x: 140, y: 190, p: 'pre', d: 1, s: 'acc' },
+	{ id: 'do1', tok: 'do', x: 220, y: 80, p: 'I', d: 2, s: 'gone' },
+	{ id: 'help', tok: 'help', x: 220, y: 170, p: 'we', d: 2, s: 'acc' },
+	{ id: 'do2', tok: 'do', x: 220, y: 240, p: 'we', d: 2, s: 'gone' },
+	{ id: 'you', tok: 'you', x: 300, y: 170, p: 'help', d: 3, s: 'acc' },
+];
+const pre = { x: 52, y: 135 };
+const at = (id: string) => (id === 'pre' ? pre : nodes.find((n) => n.id === id)!);
+const anc = (n: N): Set<string> => {
+	const s = new Set<string>([n.id]);
+	let p = n.p;
+	while (p && p !== 'pre') {
+		s.add(p);
+		p = at(p) && (at(p) as N).p;
+	}
+	return s;
+};
+const labels = ['I', 'we', 'do', 'help', 'do', 'you'];
+const C = 32; // cell size
+const GX = 452; // grid left
+const GY = 64; // grid top
+---
+
+<figure class="tm">
+	<svg viewBox="0 0 760 330" role="img" aria-label="A draft tree of six nodes and its attention mask: each node sees the prefix and its own ancestors only.">
+		<text x="16" y="22" class="h">The tree, after verification</text>
+		{nodes.map((n) => {
+			const q = at(n.p!);
+			return <line x1={q.x + 30} y1={q.y} x2={n.x - 26} y2={n.y} class:list={['edge', n.s]} />;
+		})}
+		<rect x={pre.x - 42} y={pre.y - 15} width="84" height="30" rx="6" class="tok pre" />
+		<text x={pre.x} y={pre.y + 5} text-anchor="middle" class="t">How can</text>
+		{nodes.map((n) => (
+			<g>
+				<rect x={n.x - 26} y={n.y - 14} width="52" height="28" rx="6" class:list={['tok', n.s]} />
+				<text x={n.x} y={n.y + 5} text-anchor="middle" class="t">{n.tok}</text>
+			</g>
+		))}
+		<line x1="326" y1="170" x2="344" y2="170" class="edge acc dash" />
+		<rect x="346" y="156" width="52" height="28" rx="6" class="tok bon" />
+		<text x="372" y="161" text-anchor="middle" class="t" dy="14">with</text>
+		<text x="372" y="198" text-anchor="middle" class="t s">target's own</text>
+		<text x="16" y="276" class="t s">depth</text>
+		{[1, 2, 3].map((d) => <text x={60 + d * 80} y="276" text-anchor="middle" class="t s">{d}</text>)}
+		<text x="16" y="300" class="t s">“I” rejected: the “do” under it is never reached.</text>
+		<text x="16" y="316" class="t s">Kept: we, help, you, plus the target's “with”.</text>
+
+		<text x={GX - 30} y="22" class="h">One pass: flattened, with a tree mask</text>
+		<text x={GX + C / 2} y={GY - 8} text-anchor="middle" class="t s">prefix</text>
+		{labels.map((l, j) => <text x={GX + (j + 1.5) * C} y={GY - 8} text-anchor="middle" class="t s">{l}</text>)}
+		<text x={GX + 7.5 * C + 6} y={GY - 8} text-anchor="middle" class="t s">pos</text>
+		{nodes.map((n, i) => {
+			const a = anc(n);
+			return (
+				<g>
+					<text x={GX - 8} y={GY + i * C + 20} text-anchor="end" class="t">{n.tok}</text>
+					<rect x={GX} y={GY + i * C} width={C} height={C} class="cell on" />
+					{nodes.map((m, j) => (
+						<rect x={GX + (j + 1) * C} y={GY + i * C} width={C} height={C} class:list={['cell', { on: a.has(m.id), self: m.id === n.id }]} />
+					))}
+					<text x={GX + 7.5 * C + 6} y={GY + i * C + 20} text-anchor="middle" class="t">+{n.d}</text>
+				</g>
+			);
+		})}
+		<text x={GX - 30} y={GY + 6 * C + 28} class="t s">Row = a node reading; filled = may attend.</text>
+		<text x={GX - 30} y={GY + 6 * C + 44} class="t s">Each sees the prefix and its own branch only.</text>
+		<text x={GX - 30} y={GY + 6 * C + 60} class="t s">Position ids follow depth, so both “do” nodes are +2.</text>
+	</svg>
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+	.tm {
+		--c-acc: #2f7d4f;
+		--c-rej: #b42318;
+		--c-b: #2f6fb3;
+		margin: 2rem 0;
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	:global(:root[data-theme='dark']) .tm {
+		--c-acc: #4fb07a;
+		--c-rej: #f2716b;
+		--c-b: #4f8fd6;
+	}
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) .tm {
+			--c-acc: #4fb07a;
+			--c-rej: #f2716b;
+			--c-b: #4f8fd6;
+		}
+	}
+	svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		font-family: var(--mono);
+	}
+	.h {
+		font-size: 12px;
+		font-weight: 600;
+		fill: var(--fg);
+	}
+	.t {
+		font-size: 12px;
+		fill: var(--fg);
+	}
+	.t.s {
+		font-size: 10px;
+		fill: var(--muted);
+	}
+	.tok {
+		fill: var(--surface);
+		stroke: var(--fg);
+		stroke-opacity: 0.5;
+		stroke-width: 1.4;
+	}
+	.tok.pre {
+		fill: var(--code-bg);
+	}
+	.tok.acc {
+		fill: color-mix(in srgb, var(--c-acc) 16%, var(--surface));
+		stroke: var(--c-acc);
+		stroke-opacity: 1;
+		stroke-width: 1.8;
+	}
+	.tok.rej {
+		fill: color-mix(in srgb, var(--c-rej) 12%, var(--surface));
+		stroke: var(--c-rej);
+		stroke-opacity: 1;
+	}
+	.tok.gone {
+		stroke-dasharray: 3 3;
+		opacity: 0.5;
+	}
+	.tok.bon {
+		fill: var(--surface);
+		stroke: var(--c-acc);
+		stroke-opacity: 1;
+		stroke-dasharray: 4 3;
+	}
+	.edge {
+		stroke: var(--fg);
+		stroke-opacity: 0.35;
+		stroke-width: 1.4;
+	}
+	.edge.acc {
+		stroke: var(--c-acc);
+		stroke-opacity: 1;
+		stroke-width: 2;
+	}
+	.edge.dash {
+		stroke-dasharray: 3 3;
+	}
+	.cell {
+		fill: var(--surface);
+		stroke: var(--line);
+		stroke-width: 1;
+	}
+	.cell.on {
+		fill: color-mix(in srgb, var(--c-b) 30%, var(--surface));
+	}
+	.cell.on.self {
+		fill: color-mix(in srgb, var(--c-b) 55%, var(--surface));
+	}
+	figcaption {
+		margin-top: 0.6rem;
+		font-size: 0.95rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	@media (max-width: 640px) {
+		.tm {
+			padding: 0.75rem;
+		}
+	}
+</style>

@@ -94,7 +94,7 @@ This repository is the source for [dLLM Notes](https://buffett0323.github.io/lea
 | S02 | [AR drafters: from a small model to EAGLE-3](https://buffett0323.github.io/learning-dllms/posts/ar-drafters/) | Draft from the target's own features, one token per pass. | live |
 | S03 | [Diffusion drafters: DFlash 1 and 2](https://buffett0323.github.io/learning-dllms/posts/diffusion-drafters/) | A whole block in one pass. Then make the block hold together. | live |
 | S04 | [DSpark](https://buffett0323.github.io/learning-dllms/posts/dspark/) | Between left to right and all at once, and verify only what is likely to pass. | live |
-| S05 | Draft trees | Check several guesses at once, in one pass, with a tree mask. | planned |
+| S05 | [Draft trees](https://buffett0323.github.io/learning-dllms/posts/draft-trees/) | Check several guesses at once, in one pass, with a tree mask. | live |
 | S06 | Drafting for yourself | One model, two heads: diffusion drafts, AR checks. | planned |
 
 #### In production
