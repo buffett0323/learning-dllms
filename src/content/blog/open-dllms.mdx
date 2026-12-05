@@ -1,7 +1,7 @@
 ---
 title: 'LLaDA and Dream'
 hook: 'Does masked diffusion scale like autoregression? Two open answers, and the versions that followed.'
-description: 'The open dLLMs most papers build on. LLaDA 8B, trained from scratch: architecture, training, scaling against AR, benchmarks, the reversal curse. Dream 7B, converted from Qwen2.5. And the LLaDA line after them: preference optimization in 1.5, block diffusion at 100B in 2.0, token editing in 2.1.'
+description: 'The two open dLLM lines most papers build on. LLaDA 8B, trained from scratch: architecture, training, scaling against AR, benchmarks, the reversal curse. Dream 7B, converted from Qwen2.5. Then each line generation by generation: LLaDA 1.5, -V, -MoE, 2.0, 2.1 and MoE v2; Dream-Coder, DreamOn, Dream-VL and Dream-VLA.'
 pubDate: '2026-11-15'
 ---
 
@@ -10,7 +10,26 @@ import Note from '../../components/Note.astro';
 
 M03 to M05 built a masked diffusion model piece by piece: the loss, the canvas, the sampler. Before LLaDA (Nie et al., NeurIPS 2025), that recipe had only been tested up to about 1B parameters. LLaDA asks whether it still works at 8B, trained from scratch the way an AR LLM is: pre-training, then SFT, then the usual benchmarks.
 
-Its answer is a qualified yes. Dream 7B came soon after and took the other route: start from an AR model. Together they are the two open baselines that almost every paper in the P track runs on. The last part of this note follows the LLaDA line after the first model.
+Its answer is a qualified yes. Dream 7B came soon after and took the other route: start from an AR model. Together they are the two open baselines that almost every paper in the P track runs on, and each became a family. This note covers the two first models in detail, then follows each line generation by generation.
+
+## Two lines in the dLLM landscape
+
+<figure>
+	<a href="../../images/dlm-timeline-survey.png"><img src="../../images/dlm-timeline-survey.png" alt="Timeline of diffusion language models from 2021 to 2026, grouped into continuous, discrete and multimodal models. Early work is mostly continuous; from 2024 almost every model is discrete. LLaDA, LLaDA 1.5, LLaDA-V, LLaDA-MoE and LLaDA2.0 appear from 2025, as do Dream and other discrete models." loading="lazy" /></a>
+	<figcaption>Timeline of diffusion language models (click to enlarge): green discrete, yellow continuous, pink multimodal. Continuous models dominate until 2023, discrete ones after; LLaDA and Dream sit at the start of the 2025 wave. From Li, Chen, Guo, Shen, <em>A Survey on Diffusion Language Models</em>, Fig. 1, under CC BY 4.0 (unmodified).</figcaption>
+</figure>
+
+LLaDA and Dream start the large, open, discrete wave in 2025. Since then each has grown into a family:
+
+| | LLaDA line (Renmin Univ., Ant Group) | Dream line (HKU, Huawei) |
+|---|---|---|
+| First model | LLaDA 8B, from scratch, 2.3T tokens | Dream 7B, from Qwen2.5-7B, +0.6T tokens |
+| Alignment | LLaDA 1.5: preference optimization (VRPO) | Dream-Coder: SFT, then RL with verifiable rewards |
+| Scale | LLaDA-MoE (7B, 1.4B active); 2.0 at 16B and 100B; MoE v2 (30B, 3B active) | stays at 7B |
+| Architecture | 2.0: block diffusion converted from an AR MoE; 2.1: token editing | DreamOn: answers can grow or shrink during decoding |
+| Beyond text | LLaDA-V (vision-language) | Dream-VL (vision-language), Dream-VLA (robot actions) |
+
+The LLaDA line goes for scale and serving. The Dream line stays at 7B and explores what a dLLM can do that AR cannot: any-order code generation, variable-length infilling, planning.
 
 ## What LLaDA is
 
@@ -127,7 +146,7 @@ Two readings:
 
 Dream does not need its own note: its conversion is M07, and its one new idea, CART, is a change of loss weight.
 
-## After LLaDA
+## The LLaDA line
 
 The LLaDA name continued, and each version fixes one of the limits listed in the first paper:
 
@@ -135,9 +154,11 @@ The LLaDA name continued, and each version fixes one of the limits listed in the
 |---|---|---|---|
 | **LLaDA** (Feb 2025) | from scratch, 2.3T tokens | full | — |
 | **LLaDA 1.5** (May 2025) | LLaDA 8B Instruct | full | preference optimization (VRPO) |
-| **LLaDA-MoE** | from scratch | full | sparse experts (M09) |
+| **LLaDA-V** (May 2025) | LLaDA 8B + vision encoder | full | visual instruction tuning |
+| **LLaDA-MoE** (Sep 2025) | from scratch, ~20T tokens | full | sparse experts: 7B total, 1.4B active (M09) |
 | **LLaDA 2.0** (Dec 2025) | Ling 2.0 AR MoE, 16B and 100B | **block-causal**, blocks of 32 | AR conversion, block diffusion |
 | **LLaDA 2.1** (Feb 2026) | same sizes as 2.0 | block-causal | tokens can be edited after commit; RL |
+| **LLaDA MoE v2** (Aug 2026) | from scratch, 23.5T tokens | — | 30B total, 3B active; MoE scaling laws for dLLMs |
 
 The switch to block diffusion comes with 2.0, not 1.5. LLaDA 1.5 is the same model with alignment added.
 
@@ -173,6 +194,22 @@ Under absorbing noise a committed token is final (M02). With an aggressive thres
 
 Training mixes `[MASK]` noise with random-token noise, so the model learns to spot wrong tokens, not only fill blanks. The two thresholds give two modes: **Speedy**, with a low $\tau_{\text{mask}}$ that drafts fast and relies on editing, and **Quality**, with conservative thresholds. Speedy mode scores below 2.0 but commits many more tokens per step: the 100B model reaches 892 tokens/s on HumanEval+ (quantized). Quality mode scores above 2.0. 2.1 also adds a large-scale RL stage (M13). Editing after commit is the subject of P06.
 
+### LLaDA-V and the MoE models
+
+**LLaDA-V** adds a vision encoder and an MLP connector to LLaDA 8B, as LLaVA does for an AR model, and trains on visual instructions. Its language model is weaker on text than LLaMA3-8B, yet on the same instruction data it is competitive with LLaMA3-V and scales better with more data.
+
+**LLaDA-MoE** trains a 7B MoE with 1.4B active parameters from scratch on about 20T tokens. It beats the dense LLaDA, LLaDA 1.5 and Dream, and the instruct model is comparable to Qwen2.5-3B-Instruct. **LLaDA MoE v2** asks how MoE dLLMs scale. Compared with AR results, the best batch size grows faster with compute, the best learning rate falls faster, and compute should tilt slightly toward data. With that, a 30B model with 3B active, trained from scratch on 23.5T tokens (about 65% of Qwen3's), approaches Qwen3 on several benchmarks. The dense and MoE lines are separate from 2.0, which converts an AR model instead.
+
+## The Dream line
+
+The Dream team (HKU, Huawei) kept the conversion recipe and the 7B size, and used them to test what a diffusion model does differently.
+
+**Dream-Coder 7B** (Sep 2025) converts Qwen2.5-Coder-7B the same way, then adds SFT and RL with verifiable rewards. Two fixes in SFT target LLaDA's `<eos>` problem above: random truncation and a penalty on padding. The interesting finding is **emergent any-order generation**: the model picks its own order per task. It sketches complex algorithms first and fills in details, writes simple completions left to right, and interleaves reasoning with code for understanding tasks. Dream-Coder 7B Instruct reaches 21.4% pass@1 on LiveCodeBench (2410–2505).
+
+**DreamOn** (Feb 2026) removes the fixed canvas (M04). For code infilling, the length of the gap is unknown, and a canvas of the wrong size hurts. DreamOn adds two length-control states, so the model can expand or contract the span it is filling as it decodes, with no architecture change and little change to the loss. Built on Dream-Coder and DiffuCoder, it matches AR models on HumanEval-Infilling and SantaCoder-FIM, and matches the result of being told the true length.
+
+**Dream-VL** (Dec 2025) builds a vision-language model on Dream, comparable to open AR VLMs and better on visual planning. **Dream-VLA** continues training it on robot data and outputs actions. Bidirectional attention suits action chunks, which are generated in parallel; it reaches 97.2% on LIBERO and beats $\pi_0$ on several benchmarks.
+
 <Note kind="question">
 	LLaDA beats LLaMA3 Base on math and Chinese, and its own explanation is the data. Has anyone trained an AR model and a dLLM at 8B on the same data, to separate the effect of the objective from the effect of the data?
 </Note>
@@ -184,5 +221,12 @@ Training mixes `[MASK]` noise with random-token noise, so the model learns to sp
 3. Zhu et al. *LLaDA 1.5: Variance-Reduced Preference Optimization for Large Language Diffusion Models*. 2025. [arXiv](https://arxiv.org/abs/2505.19223)
 4. Bie et al. *LLaDA2.0: Scaling Up Diffusion Language Models to 100B*. 2025. [arXiv](https://arxiv.org/abs/2512.15745)
 5. Bie et al. *LLaDA2.1: Speeding Up Text Diffusion via Token Editing*. 2026. [arXiv](https://arxiv.org/abs/2602.08676)
-6. Nie et al. *Scaling up Masked Diffusion Models on Text*. ICLR 2025.
-7. Berglund et al. *The Reversal Curse: LLMs trained on "A is B" fail to learn "B is A"*. ICLR 2024.
+6. You et al. *LLaDA-V: Large Language Diffusion Models with Visual Instruction Tuning*. 2025. [arXiv](https://arxiv.org/abs/2505.16933)
+7. Zhu et al. *LLaDA-MoE: A Sparse MoE Diffusion Language Model*. 2025. [arXiv](https://arxiv.org/abs/2509.24389)
+8. Zhu et al. *LLaDA MoE v2: Scaling Mixture-of-Experts Diffusion Language Models*. 2026. [arXiv](https://arxiv.org/abs/2608.03457)
+9. Xie, Ye, Zheng et al. *Dream-Coder 7B: An Open Diffusion Language Model for Code*. 2025. [arXiv](https://arxiv.org/abs/2509.01142)
+10. Wu, Zheng, Xie et al. *DreamOn: Diffusion Language Models For Code Infilling Beyond Fixed-size Canvas*. 2026. [arXiv](https://arxiv.org/abs/2602.01326)
+11. Ye, Gong, Gao et al. *Dream-VL & Dream-VLA: Open Vision-Language and Vision-Language-Action Models with Diffusion Language Model Backbone*. 2025. [arXiv](https://arxiv.org/abs/2512.22615)
+12. Li, Chen, Guo, Shen. *A Survey on Diffusion Language Models*. 2025. [arXiv](https://arxiv.org/abs/2508.10875)
+13. Nie et al. *Scaling up Masked Diffusion Models on Text*. ICLR 2025.
+14. Berglund et al. *The Reversal Curse: LLMs trained on "A is B" fail to learn "B is A"*. ICLR 2024.
